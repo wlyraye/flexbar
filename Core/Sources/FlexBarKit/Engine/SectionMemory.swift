@@ -101,7 +101,7 @@ public struct SectionMemory: Equatable, Sendable {
 
     public init(sections: [ItemIdentity: BarSection] = [:], hiddenOrder: [ItemIdentity] = []) {
         self.sections = sections
-        self.hiddenOrder = Self.deduplicated(hiddenOrder)
+        self.hiddenOrder = Self.sanitizedHiddenOrder(hiddenOrder, sections: sections)
     }
 
     // MARK: - Observation & Restoration
@@ -130,6 +130,18 @@ public struct SectionMemory: Equatable, Sendable {
 
             if let previous = observedSections[wid] {
                 if previous != section {
+                    if controlsMovedByFlexBar && section == .alwaysHidden && sections[identity] == .hidden {
+                        // A Hidden item swept into Always Hidden by control recreation can be restored off-screen
+                        // without affecting notch crowding; clear any earlier restore guard for this fresh displacement.
+                        observedSections.removeValue(forKey: wid)
+                        attemptedRestores.remove(wid)
+                        if !restoreEnabled {
+                            observedSections[wid] = section
+                        } else if canMove {
+                            outcome.toRestore.append(SectionRestore(item: item, target: .hidden, identity: identity))
+                        }
+                        continue
+                    }
                     observedSections[wid] = section
                     if movedByFlexBar.contains(wid) || controlsMovedByFlexBar {
                         continue
@@ -154,8 +166,9 @@ public struct SectionMemory: Equatable, Sendable {
             if let remembered = sections[identity] {
                 if remembered == section {
                     observedSections[wid] = section
-                } else if controlsMovedByFlexBar {
-                    // Controls shifted (e.g. notch rescue): never overwrite remembered section.
+                } else if controlsMovedByFlexBar && !(section == .alwaysHidden && remembered == .hidden) {
+                    // Controls shifted (e.g. notch rescue): never overwrite remembered section, and avoid
+                    // ping-ponging a Visible item back into a crowded notch.
                     observedSections[wid] = section
                 } else if !restoreEnabled {
                     observedSections[wid] = section
@@ -177,10 +190,13 @@ public struct SectionMemory: Equatable, Sendable {
         }
 
         // Hidden-section sequence tracking and minimal LIS restoration.
+        // Never allow items whose remembered section is explicitly `.visible` or `.alwaysHidden`
+        // (e.g. temporarily swept into Hidden by a notch rescue) to pollute `hiddenOrder`.
         let hiddenItems = layout[.hidden, default: []]
         let resolvedHidden: [(item: BarItem, identity: ItemIdentity)] = hiddenItems.compactMap { item in
             guard item.isMovable, !obscured.contains(item.windowID), !skipping.contains(item.windowID),
                   let id = item.identity, idCounts[id] == 1 else { return nil }
+            if let remembered = sections[id], remembered != .hidden { return nil }
             return (item, id)
         }
         let allHiddenResolved = hiddenItems.allSatisfy { item in
@@ -199,8 +215,8 @@ public struct SectionMemory: Equatable, Sendable {
 
         if hiddenOrder.isEmpty {
             if !controlsMovedByFlexBar && allHiddenResolved && wedged.isDisjoint(with: hiddenIDs) && !hiddenSequence.isEmpty {
-                hiddenOrder = Self.deduplicated(hiddenSequence)
-                outcome.orderChanged = true
+                hiddenOrder = Self.sanitizedHiddenOrder(hiddenSequence, sections: sections)
+                outcome.orderChanged = !hiddenOrder.isEmpty
                 settledHiddenWindows.formUnion(hiddenIDs)
                 lastObservedHiddenOrder = hiddenSequence
             }
@@ -279,6 +295,7 @@ public struct SectionMemory: Equatable, Sendable {
             let allCounts = uniqueIdentityCounts(in: all)
             let hidden = layout[.hidden, default: []].compactMap { h -> (CGWindowID, ItemIdentity)? in
                 guard h.isMovable, let id = h.identity, allCounts[id] == 1 else { return nil }
+                if let remembered = sections[id], remembered != .hidden { return nil }
                 return (h.windowID, id)
             }
             _ = mergeHiddenOrder(hidden.map(\.1))
@@ -305,13 +322,13 @@ public struct SectionMemory: Equatable, Sendable {
             guard let sec = newSections.removeValue(forKey: old) else { continue }
             if newSections[new] == nil { newSections[new] = sec }
         }
-        let newOrder = Self.deduplicated(hiddenOrder.map { map[$0] ?? $0 })
+        let newOrder = Self.sanitizedHiddenOrder(hiddenOrder.map { map[$0] ?? $0 }, sections: newSections)
         let changed = (newSections != sections) || (newOrder != hiddenOrder)
         if changed {
             sections = newSections
             hiddenOrder = newOrder
             if let last = lastObservedHiddenOrder {
-                lastObservedHiddenOrder = Self.deduplicated(last.map { map[$0] ?? $0 })
+                lastObservedHiddenOrder = Self.sanitizedHiddenOrder(last.map { map[$0] ?? $0 }, sections: newSections)
             }
         }
         return changed
@@ -533,7 +550,7 @@ public struct SectionMemory: Equatable, Sendable {
     /// Merges a live Hidden subsequence into `hiddenOrder`, preserving the relative slots of quit/absent apps.
     @discardableResult
     public mutating func mergeHiddenOrder(_ live: [ItemIdentity]) -> Bool {
-        let dedupLive = Self.deduplicated(live)
+        let dedupLive = Self.sanitizedHiddenOrder(live, sections: sections)
         let liveSet = Set(dedupLive)
         var merged: [ItemIdentity] = []
         var liveIdx = 0
@@ -552,7 +569,7 @@ public struct SectionMemory: Equatable, Sendable {
             merged.append(dedupLive[liveIdx])
             liveIdx += 1
         }
-        merged = Self.deduplicated(merged)
+        merged = Self.sanitizedHiddenOrder(merged, sections: sections)
         guard merged != hiddenOrder else { return false }
         hiddenOrder = merged
         return true
@@ -567,6 +584,14 @@ public struct SectionMemory: Equatable, Sendable {
 
     private func uniqueIdentityCounts(in items: [BarItem]) -> [ItemIdentity: Int] {
         Dictionary(items.compactMap(\.identity).map { ($0, 1) }, uniquingKeysWith: +)
+    }
+
+    public static func sanitizedHiddenOrder(_ order: [ItemIdentity],
+                                            sections: [ItemIdentity: BarSection]) -> [ItemIdentity] {
+        deduplicated(order).filter { identity in
+            guard let section = sections[identity] else { return true }
+            return section == .hidden
+        }
     }
 
     public static func deduplicated(_ list: [ItemIdentity]) -> [ItemIdentity] {

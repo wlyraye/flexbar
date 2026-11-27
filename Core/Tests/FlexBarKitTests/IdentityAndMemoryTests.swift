@@ -252,4 +252,127 @@ import Testing
         #expect(store2.memory.sections[b] == .hidden)
         #expect(store2.memory.hiddenOrder == [a, b])
     }
+
+    @Test func postRescueSweepNeverPollutesHiddenOrderAndRestoresStrandedHiddenItems() {
+        let battery = ItemIdentity(bundleID: "com.apple.controlcenter", key: "id:com.apple.menuextra.battery")
+        let wechat = ItemIdentity(bundleID: "com.tencent.xinWeChat", key: "idx:0")
+        let antigravity = ItemIdentity(bundleID: "com.google.antigravity", key: "idx:0")
+        let openUsage = ItemIdentity(bundleID: "com.robinebers.openusage", key: "idx:0")
+        let clash = ItemIdentity(bundleID: "io.github.clash-verge-rev.clash-verge-rev", key: "idx:0")
+        let bob = ItemIdentity(bundleID: "com.hezongyidev.Bob", key: "idx:0")
+
+        var mem = SectionMemory(
+            sections: [
+                battery: .visible,
+                wechat: .hidden,
+                antigravity: .hidden,
+                openUsage: .hidden,
+                clash: .alwaysHidden,
+                bob: .alwaysHidden,
+            ],
+            hiddenOrder: [wechat, antigravity, openUsage]
+        )
+
+        // Normal settled state before any shift.
+        let initial: BarLayout = [
+            .alwaysHidden: [
+                makeItem(5, x: -8900, bundle: clash.bundleID, key: clash.key),
+                makeItem(6, x: -8860, bundle: bob.bundleID, key: bob.key),
+            ],
+            .hidden: [
+                makeItem(2, x: -3800, bundle: antigravity.bundleID, key: antigravity.key),
+                makeItem(3, x: -3760, bundle: openUsage.bundleID, key: openUsage.key),
+            ],
+            .visible: [
+                makeItem(1, x: 1297, bundle: battery.bundleID, key: battery.key),
+            ],
+        ]
+        let initOutcome = mem.observe(layout: initial, restoreEnabled: true, canMove: true)
+        #expect(initOutcome.toRestore.isEmpty)
+        #expect(initOutcome.memoryChanged == false)
+        // Even if Antigravity was already restored earlier in the same run, a fresh control-shift displacement
+        // into Always Hidden must still schedule a restore back to Hidden.
+        mem.markRestoreAttempted(2)
+
+        // Control shift sweeps Battery into Hidden and Antigravity + OpenUsage into Always Hidden.
+        let shifted: BarLayout = [
+            .alwaysHidden: [
+                makeItem(5, x: -8940, bundle: clash.bundleID, key: clash.key),
+                makeItem(6, x: -8900, bundle: bob.bundleID, key: bob.key),
+                makeItem(2, x: -8865, bundle: antigravity.bundleID, key: antigravity.key),
+                makeItem(3, x: -8827, bundle: openUsage.bundleID, key: openUsage.key),
+            ],
+            .hidden: [
+                makeItem(1, x: -3757, bundle: battery.bundleID, key: battery.key),
+            ],
+            .visible: [],
+        ]
+        let rescueOutcome = mem.observe(layout: shifted, controlsMovedByFlexBar: true,
+                                        restoreEnabled: true, canMove: true)
+        #expect(rescueOutcome.memoryChanged == false)
+        #expect(rescueOutcome.orderChanged == false)
+        #expect(mem.sections[battery] == .visible)
+        #expect(mem.hiddenOrder == [wechat, antigravity, openUsage])
+        // Hidden items swept into Always Hidden MUST be scheduled for off-screen restore back to Hidden.
+        #expect(Set(rescueOutcome.toRestore.map(\.identity)) == [antigravity, openUsage])
+        #expect(rescueOutcome.toRestore.allSatisfy { $0.target == .hidden })
+
+        // Subsequent sweep after Antigravity & OpenUsage restored to Hidden, Battery still temporarily in Hidden,
+        // and WeChat launches in Always Hidden: Battery MUST NOT pollute hiddenOrder, and WeChat anchors on Antigravity.
+        let afterWeChatLaunch: BarLayout = [
+            .alwaysHidden: [
+                makeItem(5, x: -8940, bundle: clash.bundleID, key: clash.key),
+                makeItem(6, x: -8900, bundle: bob.bundleID, key: bob.key),
+                makeItem(7, x: -8840, bundle: wechat.bundleID, key: wechat.key),
+            ],
+            .hidden: [
+                makeItem(2, x: -3830, bundle: antigravity.bundleID, key: antigravity.key),
+                makeItem(3, x: -3795, bundle: openUsage.bundleID, key: openUsage.key),
+                makeItem(1, x: -3757, bundle: battery.bundleID, key: battery.key),
+            ],
+            .visible: [],
+        ]
+        let postOutcome = mem.observe(layout: afterWeChatLaunch, controlsMovedByFlexBar: false,
+                                      restoreEnabled: true, canMove: true)
+        #expect(postOutcome.memoryChanged == false)
+        #expect(postOutcome.orderChanged == false)
+        #expect(mem.sections[battery] == .visible)
+        #expect(mem.hiddenOrder == [wechat, antigravity, openUsage])
+        #expect(postOutcome.toRestore.map(\.identity) == [wechat])
+
+        let wechatDest = SectionMemory.hiddenDestination(
+            for: wechat, in: afterWeChatLaunch, controls: controls,
+            hiddenOrder: mem.hiddenOrder, excluding: [7]
+        )
+        #expect(wechatDest == .leftOf(2)) // Anchors left of Antigravity, never Battery!
+    }
+
+    @MainActor
+    @Test func initAndBarStoreSanitizeCorruptedHiddenOrder() throws {
+        let battery = ItemIdentity(bundleID: "com.apple.controlcenter", key: "id:com.apple.menuextra.battery")
+        let wechat = ItemIdentity(bundleID: "com.tencent.xinWeChat", key: "idx:0")
+        let clash = ItemIdentity(bundleID: "io.github.clash-verge-rev.clash-verge-rev", key: "idx:0")
+
+        // Pure SectionMemory sanitization strips .visible and .alwaysHidden entries.
+        let mem = SectionMemory(
+            sections: [battery: .visible, wechat: .hidden, clash: .alwaysHidden],
+            hiddenOrder: [wechat, battery, clash]
+        )
+        #expect(mem.hiddenOrder == [wechat])
+
+        // BarStore sanitizes corrupted persisted itemHiddenOrder.v1 on load and rewrites UserDefaults.
+        let suite = "FlexBarKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set(try BarStore.encodeSections([battery: .visible, wechat: .hidden, clash: .alwaysHidden]),
+                     forKey: BarStore.sectionsKey)
+        defaults.set(try BarStore.encodeOrder([wechat, battery, clash]),
+                     forKey: BarStore.hiddenOrderKey)
+
+        let store = BarStore(defaults: defaults)
+        #expect(store.memory.hiddenOrder == [wechat])
+        let persistedOrder = try BarStore.decodeOrder(defaults.data(forKey: BarStore.hiddenOrderKey)!)
+        #expect(persistedOrder == [wechat])
+    }
 }

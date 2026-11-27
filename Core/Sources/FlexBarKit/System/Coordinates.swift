@@ -7,11 +7,14 @@ public struct DisplayGeometry: Hashable, Sendable {
     public var frame: CGRect
     /// Menu bar thickness in points (`0` when auto-hidden and height cannot be determined).
     public var menuBarHeight: CGFloat
+    /// Right edge (in CG global X) of a hardware notch on notched displays, or `nil` when there is no notch.
+    public var notchRightX: CGFloat?
 
-    public init(id: CGDirectDisplayID, frame: CGRect, menuBarHeight: CGFloat) {
+    public init(id: CGDirectDisplayID, frame: CGRect, menuBarHeight: CGFloat, notchRightX: CGFloat? = nil) {
         self.id = id
         self.frame = frame
         self.menuBarHeight = menuBarHeight
+        self.notchRightX = notchRightX
     }
 }
 
@@ -90,6 +93,15 @@ public enum Coordinates {
         return inset > 0 ? inset : max(0, fallback)
     }
 
+    /// Returns the right X edge of a display's hardware notch when both auxiliary top areas are present and separated.
+    public static func notchRightX(auxiliaryTopLeft: CGRect?, auxiliaryTopRight: CGRect?) -> CGFloat? {
+        guard let left = auxiliaryTopLeft, let right = auxiliaryTopRight,
+              left.width > 0, right.width > 0, right.minX > left.maxX else {
+            return nil
+        }
+        return right.minX
+    }
+
     @MainActor
     public static func currentDisplays() -> [DisplayGeometry] {
         let screens = NSScreen.screens
@@ -99,7 +111,11 @@ public enum Coordinates {
             let cgFrame = cgRect(fromAppKit: screen.frame, primaryScreenMaxY: primaryMaxY)
             // Keep 0 when auto-hidden so DisplayResolver skips strict height filtering.
             let barHeight = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
-            return DisplayGeometry(id: id, frame: cgFrame, menuBarHeight: barHeight)
+            let notchRight = notchRightX(
+                auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
+                auxiliaryTopRight: screen.auxiliaryTopRightArea
+            )
+            return DisplayGeometry(id: id, frame: cgFrame, menuBarHeight: barHeight, notchRightX: notchRight)
         }
     }
 }

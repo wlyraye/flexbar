@@ -99,26 +99,53 @@ final class StatusBarHost: NSObject {
         return (icon, hidden, ah)
     }
 
-    /// Recreates all three status items at new Preferred Positions (used during notch rescue).
-    func recreateControls(icon: Double, hidden: Double, alwaysHidden: Double) {
+    /// Recreates `icon` and `hiddenSeparator` at new Preferred Positions (used during notch rescue).
+    /// Preserves `alwaysHiddenSeparator` in place whenever it already exists left of `hidden`, so a stale
+    /// `AH` Preferred Position can never jump right of Hidden items and sweep them into Always Hidden.
+    func recreateControls(icon: Double, hidden: Double, alwaysHidden: Double,
+                          preserveAlwaysHidden: Bool = true) {
         isRecreatingControls = true
         defer { isRecreatingControls = false }
+
+        let currentAH = readPreferredPositions().alwaysHidden
+        let ahLeftOfH: Bool = {
+            guard let ahFrame = alwaysHiddenSeparator?.cgFrame,
+                  let hFrame = hiddenSeparator?.cgFrame else { return true }
+            return ahFrame.minX < hFrame.minX
+        }()
+        let keepAH = preserveAlwaysHidden && alwaysHiddenSeparator != nil && currentAH > hidden && ahLeftOfH
 
         teardownIconObserver()
         if let i = iconItem { NSStatusBar.system.removeStatusItem(i) }
         hiddenSeparator?.remove()
-        alwaysHiddenSeparator?.remove()
         iconItem = nil
         hiddenSeparator = nil
-        alwaysHiddenSeparator = nil
         iconImageView = nil
+
+        if !keepAH {
+            alwaysHiddenSeparator?.remove()
+            alwaysHiddenSeparator = nil
+        }
 
         let d = UserDefaults.standard
         d.set(icon, forKey: Self.positionKey(BarControlNames.icon))
         d.set(hidden, forKey: Self.positionKey(BarControlNames.hiddenSeparator))
-        d.set(alwaysHidden, forKey: Self.positionKey(BarControlNames.alwaysHiddenSeparator))
+        if !keepAH {
+            d.set(alwaysHidden, forKey: Self.positionKey(BarControlNames.alwaysHiddenSeparator))
+        }
 
-        createStatusItems()
+        if keepAH {
+            let hiddenInitial: CGFloat = currentExpansion == .collapsed ? SeparatorItem.pushOutLength : 0
+            iconItem = makeIconItem()
+            hiddenSeparator = SeparatorItem(
+                autosaveName: BarControlNames.hiddenSeparator,
+                label: String(localized: "FlexBar Hidden Separator"),
+                initialLength: hiddenInitial
+            )
+            observeIconWindow()
+        } else {
+            createStatusItems()
+        }
         applyExpansion(currentExpansion)
     }
 

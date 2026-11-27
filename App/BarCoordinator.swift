@@ -51,6 +51,8 @@ final class BarCoordinator {
     @ObservationIgnored private var commandDragMonitor: EventMonitorPair?
     @ObservationIgnored private var presenceObserver: PresenceObserver?
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
+    @ObservationIgnored private var spaceObserver: NSObjectProtocol?
+    @ObservationIgnored private var spaceChangeCooldownUntil: ContinuousClock.Instant?
     @ObservationIgnored private var watchdogTimer: Timer?
     @ObservationIgnored private var sweepTask: Task<Void, Never>?
     @ObservationIgnored private var isSweepRunning = false
@@ -112,6 +114,10 @@ final class BarCoordinator {
         errorDismissTask = nil
         watchdogTimer?.invalidate()
         watchdogTimer = nil
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
 
         drag.beginShutdown()
         if !drag.isBusy && !DragEventGate.isPosting {
@@ -351,8 +357,17 @@ final class BarCoordinator {
         }
     }
 
+    private var isInSpaceChangeCooldown: Bool {
+        guard let until = spaceChangeCooldownUntil else { return false }
+        return ContinuousClock.now < until
+    }
+
     private func runArrangementSweep() async {
         guard isSupportedOS, !isSweepRunning, !drag.isBusy, !drag.isShuttingDown, !host.isRecreatingControls else { return }
+        if let until = spaceChangeCooldownUntil, ContinuousClock.now < until {
+            scheduleArrangementSweep(delay: (until - ContinuousClock.now) + .milliseconds(100))
+            return
+        }
         isSweepRunning = true
         defer {
             isSweepRunning = false
@@ -364,13 +379,20 @@ final class BarCoordinator {
         permissions.refresh()
         await scanner.refresh()
 
-        guard let display = scanner.activeDisplay, let controls = currentControls() else { return }
-        let items = scanner.items
-
-        // 1. Check icon visibility / notch crowding first.
-        if await handleVisibilityIfNeeded(controls: controls, items: items, displayBounds: display.frame) {
+        if let until = spaceChangeCooldownUntil, ContinuousClock.now < until {
+            scheduleArrangementSweep(delay: (until - ContinuousClock.now) + .milliseconds(100))
             return
         }
+
+        guard let initialDisplay = scanner.activeDisplay, let initialControls = currentControls() else { return }
+
+        // 1. Check icon visibility / notch crowding first.
+        if await handleVisibilityIfNeeded(controls: initialControls, items: scanner.items, display: initialDisplay) {
+            return
+        }
+
+        guard let display = scanner.activeDisplay, let controls = currentControls() else { return }
+        let items = scanner.items
 
         // 2. Repair AH < H < Icon control order if disturbed.
         if permissions.capabilities.canManageItems, state.allowsBackgroundArrangement {
@@ -487,7 +509,7 @@ final class BarCoordinator {
             try await drag.runTransaction {
                 var reorderBatchAborted = false
                 for plan in plans {
-                    guard self.state.allowsBackgroundArrangement else { break }
+                    guard self.state.allowsBackgroundArrangement, !self.isInSpaceChangeCooldown else { break }
                     if case .reorderHidden = plan.kind, reorderBatchAborted { continue }
                     do {
                         try await self.drag.move(
@@ -628,15 +650,29 @@ final class BarCoordinator {
             }
         }
 
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.spaceChangeCooldownUntil = ContinuousClock.now + .milliseconds(1200)
+                self.scheduleArrangementSweep(delay: .milliseconds(1300))
+            }
+        }
+
         watchdogTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.state.presence.isAway else { return }
                 self.host.ensureIconVisibleFlag()
-                guard !self.drag.isBusy, !self.isSweepRunning, !self.state.isEditingLayout else { return }
+                guard !self.drag.isBusy, !self.isSweepRunning, !self.state.isEditingLayout,
+                      !self.isInSpaceChangeCooldown else { return }
                 let snap = self.scanner.quickSnapshot()
                 if let display = snap.display,
                    let controls = WindowListParser.locateControls(in: snap.items, frames: self.host.controlFrames) {
-                    let diag = ControlGuard.diagnoseVisibility(controls: controls, items: snap.items, displayBounds: display.frame)
+                    let diag = ControlGuard.diagnoseVisibility(
+                        controls: controls, items: snap.items,
+                        displayBounds: display.frame, notchRightX: display.notchRightX
+                    )
                     if diag != .ok {
                         self.scheduleArrangementSweep(delay: .milliseconds(100))
                         return
@@ -846,8 +882,10 @@ final class BarCoordinator {
     }
 
     private func handleVisibilityIfNeeded(controls: BarControlIDs, items: [BarItem],
-                                          displayBounds: CGRect) async -> Bool {
-        let diag = ControlGuard.diagnoseVisibility(controls: controls, items: items, displayBounds: displayBounds)
+                                          display: DisplayGeometry) async -> Bool {
+        let diag = ControlGuard.diagnoseVisibility(
+            controls: controls, items: items, displayBounds: display.frame, notchRightX: display.notchRightX
+        )
         switch diag {
         case .ok:
             rescueAttempts = 0
@@ -857,21 +895,50 @@ final class BarCoordinator {
             host.applyExpansion(state.expansion, unsafeSeparators: unsafe, controlIDs: controls)
             await settleAndRefresh()
             return true
-        case .obscuredBehindNotch(let passWidth, let nextWidth):
+        case .obscuredBehindNotch:
             if let last = lastRescueTime, ContinuousClock.now - last < .seconds(2) { return true }
-            let current = host.readPreferredPositions()
-            guard let nextPos = ControlGuard.rescuePreferredPositions(
-                currentIcon: current.icon, currentHidden: current.hidden, currentAlwaysHidden: current.alwaysHidden,
-                passWidth: passWidth, nextItemWidth: nextWidth, attempt: rescueAttempts
-            ) else { return false }
+            guard !isInSpaceChangeCooldown, !state.presence.isAway, !state.isEditingLayout else { return true }
 
-            rescueAttempts += 1
-            lastRescueTime = ContinuousClock.now
-            store.noteControlsRepositioned()
-            host.recreateControls(icon: nextPos.icon, hidden: nextPos.hidden, alwaysHidden: nextPos.alwaysHidden)
-            Log.bar.notice("rescued FlexBar icon rightward behind notch (attempt \(self.rescueAttempts))")
-            await settleAndRefresh()
-            return true
+            // Confirm across a short re-check so transient space-switch / full-screen frames never recreate controls.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, !drag.isShuttingDown, !drag.isBusy,
+                  !isInSpaceChangeCooldown, !state.presence.isAway, !state.isEditingLayout,
+                  !host.isRecreatingControls else { return true }
+
+            await scanner.refresh()
+            guard !isInSpaceChangeCooldown, !state.presence.isAway, !state.isEditingLayout,
+                  let freshDisplay = scanner.activeDisplay,
+                  let freshControls = currentControls() else { return true }
+
+            let confirmed = ControlGuard.diagnoseVisibility(
+                controls: freshControls, items: scanner.items,
+                displayBounds: freshDisplay.frame, notchRightX: freshDisplay.notchRightX
+            )
+            switch confirmed {
+            case .ok:
+                rescueAttempts = 0
+                scheduleArrangementSweep(delay: .milliseconds(50))
+                return true
+            case .pushedOffScreenLeft(let unsafe):
+                Log.bar.notice("FlexBar icon pushed off screen left; narrowing unsafe separator(s)")
+                host.applyExpansion(state.expansion, unsafeSeparators: unsafe, controlIDs: freshControls)
+                await settleAndRefresh()
+                return true
+            case .obscuredBehindNotch(let passWidth, let nextWidth):
+                let current = host.readPreferredPositions()
+                guard let nextPos = ControlGuard.rescuePreferredPositions(
+                    currentIcon: current.icon, currentHidden: current.hidden, currentAlwaysHidden: current.alwaysHidden,
+                    passWidth: passWidth, nextItemWidth: nextWidth, attempt: rescueAttempts
+                ) else { return false }
+
+                rescueAttempts += 1
+                lastRescueTime = ContinuousClock.now
+                store.noteControlsRepositioned()
+                host.recreateControls(icon: nextPos.icon, hidden: nextPos.hidden, alwaysHidden: nextPos.alwaysHidden)
+                Log.bar.notice("rescued FlexBar icon rightward behind notch (attempt \(self.rescueAttempts))")
+                await settleAndRefresh()
+                return true
+            }
         }
     }
 

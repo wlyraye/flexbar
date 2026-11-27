@@ -91,7 +91,8 @@ public enum ControlGuard {
 
     /// Diagnoses whether `FlexBarIcon` is off screen due to an inverted separator or crowded behind the notch.
     public static func diagnoseVisibility(controls: BarControlIDs, windows: [RawBarWindow],
-                                          displayBounds: CGRect) -> VisibilityDiagnosis {
+                                          displayBounds: CGRect,
+                                          notchRightX: CGFloat? = nil) -> VisibilityDiagnosis {
         let byID = Dictionary(windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
         guard let icon = byID[controls.icon], !icon.isOnScreen else { return .ok }
 
@@ -127,6 +128,12 @@ public enum ControlGuard {
             return inverted.isEmpty ? .ok : .pushedOffScreenLeft(unsafeSeparators: inverted)
         }
 
+        // On a notched display, status items to the right of the notch can only be obscured when crowded up against it.
+        if let notchRightX {
+            let notchSlack = max(icon.frame.width, 40)
+            guard icon.frame.minX <= notchRightX + notchSlack else { return .ok }
+        }
+
         let neededWidth = max(icon.frame.width, 1)
         var passWidth: CGFloat = 0
         var visibleWidth: CGFloat = 0
@@ -141,13 +148,16 @@ public enum ControlGuard {
                 }
             }
         }
+        // If no non-trailing item to the right is actually on screen, the menu bar is auto-hidden or transitioning.
+        guard visibleWidth > 0 else { return .ok }
         return .obscuredBehindNotch(passWidth: passWidth, nextItemWidth: nextWidth)
     }
 
     public static func diagnoseVisibility(controls: BarControlIDs, items: [BarItem],
-                                          displayBounds: CGRect) -> VisibilityDiagnosis {
+                                          displayBounds: CGRect,
+                                          notchRightX: CGFloat? = nil) -> VisibilityDiagnosis {
         let raw = items.map { RawBarWindow(windowID: $0.windowID, frame: $0.frame, title: $0.windowTitle, isOnScreen: $0.isOnScreen) }
-        return diagnoseVisibility(controls: controls, windows: raw, displayBounds: displayBounds)
+        return diagnoseVisibility(controls: controls, windows: raw, displayBounds: displayBounds, notchRightX: notchRightX)
     }
 
     /// Computes minimal rightward shift of `(icon, hidden, alwaysHidden)` to rescue an icon from behind the notch.

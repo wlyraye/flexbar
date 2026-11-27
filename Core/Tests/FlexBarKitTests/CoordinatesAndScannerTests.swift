@@ -17,6 +17,17 @@ import Testing
         #expect(Coordinates.menuBarHeight(screenMaxY: 1117, visibleMaxY: 1117, fallback: 24) == 24)
     }
 
+    @Test func notchRightXExtractsRightAuxiliaryAreaEdgeOnNotchedDisplaysOnly() {
+        let left = CGRect(x: 0, y: 944, width: 663, height: 38)
+        let right = CGRect(x: 848, y: 944, width: 664, height: 38)
+        #expect(Coordinates.notchRightX(auxiliaryTopLeft: left, auxiliaryTopRight: right) == 848)
+        #expect(Coordinates.notchRightX(auxiliaryTopLeft: nil, auxiliaryTopRight: right) == nil)
+        #expect(Coordinates.notchRightX(auxiliaryTopLeft: left, auxiliaryTopRight: nil) == nil)
+        #expect(Coordinates.notchRightX(auxiliaryTopLeft: .zero, auxiliaryTopRight: right) == nil)
+        #expect(Coordinates.notchRightX(auxiliaryTopLeft: CGRect(x: 0, y: 0, width: 848, height: 38),
+                                        auxiliaryTopRight: right) == nil)
+    }
+
     @Test func parsesStatusLayerWindowsAndDropsOtherLayers() {
         let entries: [[CFString: Any]] = [
             [

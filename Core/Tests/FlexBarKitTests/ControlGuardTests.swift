@@ -97,4 +97,60 @@ import Testing
         ]
         #expect(ControlGuard.diagnoseVisibility(controls: controls, windows: windows, displayBounds: display) == .ok)
     }
+
+    @Test func fullScreenSpaceTransitionDoesNotTriggerNotchRescue() {
+        let notched14 = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        // Exact full-screen transition geometry: icon & Battery transiently off-screen while Clock & ControlCenter are still on-screen.
+        let windows = [
+            RawBarWindow(windowID: controls.alwaysHiddenSeparator, frame: CGRect(x: -8827, y: 0, width: 5016, height: 38), isOnScreen: false),
+            RawBarWindow(windowID: controls.hiddenSeparator, frame: CGRect(x: -3757, y: 0, width: 5016, height: 38), isOnScreen: false),
+            RawBarWindow(windowID: controls.icon, frame: CGRect(x: 1259, y: 0, width: 38, height: 38), isOnScreen: false),
+            RawBarWindow(windowID: 1, frame: CGRect(x: 1297, y: 0, width: 42, height: 38), isOnScreen: false), // Battery
+            RawBarWindow(windowID: 90, frame: CGRect(x: 1339, y: 0, width: 42, height: 38), isOnScreen: true),  // Control Center
+            RawBarWindow(windowID: 91, frame: CGRect(x: 1381, y: 0, width: 131, height: 38), isOnScreen: true), // Clock
+        ]
+        #expect(ControlGuard.diagnoseVisibility(controls: controls, windows: windows,
+                                                displayBounds: notched14, notchRightX: 848) == .ok)
+        // Even without notchRightX metadata, zero on-screen non-trailing rightItems must return .ok.
+        #expect(ControlGuard.diagnoseVisibility(controls: controls, windows: windows,
+                                                displayBounds: notched14, notchRightX: nil) == .ok)
+    }
+
+    @Test func farRightIconOnNotchedDisplayIsNotTreatedAsBehindNotch() {
+        let notched14 = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let windows = [
+            RawBarWindow(windowID: controls.alwaysHiddenSeparator, frame: CGRect(x: -8827, y: 0, width: 5016, height: 38), isOnScreen: false),
+            RawBarWindow(windowID: controls.hiddenSeparator, frame: CGRect(x: -3757, y: 0, width: 5016, height: 38), isOnScreen: false),
+            RawBarWindow(windowID: controls.icon, frame: CGRect(x: 1259, y: 0, width: 38, height: 38), isOnScreen: false),
+            RawBarWindow(windowID: 1, frame: CGRect(x: 1297, y: 0, width: 42, height: 38), isOnScreen: true),  // Battery
+            RawBarWindow(windowID: 90, frame: CGRect(x: 1339, y: 0, width: 42, height: 38), isOnScreen: true), // Control Center
+            RawBarWindow(windowID: 91, frame: CGRect(x: 1381, y: 0, width: 131, height: 38), isOnScreen: true), // Clock
+        ]
+        #expect(ControlGuard.diagnoseVisibility(controls: controls, windows: windows,
+                                                displayBounds: notched14, notchRightX: 848) == .ok)
+    }
+
+    @Test func realNotchCrowdingNearNotchEdgeIsStillDetected() {
+        let notched14 = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        for iconX in [CGFloat(830), CGFloat(853)] {
+            let windows = [
+                RawBarWindow(windowID: controls.alwaysHiddenSeparator, frame: CGRect(x: -4164, y: 0, width: 5016, height: 38), isOnScreen: false),
+                RawBarWindow(windowID: controls.hiddenSeparator, frame: CGRect(x: iconX - 1, y: 0, width: 1, height: 38), isOnScreen: false),
+                RawBarWindow(windowID: controls.icon, frame: CGRect(x: iconX, y: 0, width: 38, height: 38), isOnScreen: false),
+                RawBarWindow(windowID: 1, frame: CGRect(x: iconX + 38, y: 0, width: 38, height: 38), isOnScreen: true),
+                RawBarWindow(windowID: 2, frame: CGRect(x: iconX + 76, y: 0, width: 38, height: 38), isOnScreen: true),
+                RawBarWindow(windowID: 3, frame: CGRect(x: iconX + 114, y: 0, width: 319, height: 38), isOnScreen: true),
+                RawBarWindow(windowID: 90, frame: CGRect(x: 1339, y: 0, width: 42, height: 38), isOnScreen: true),
+                RawBarWindow(windowID: 91, frame: CGRect(x: 1381, y: 0, width: 131, height: 38), isOnScreen: true),
+            ]
+            let diag = ControlGuard.diagnoseVisibility(controls: controls, windows: windows,
+                                                       displayBounds: notched14, notchRightX: 848)
+            guard case .obscuredBehindNotch(let passWidth, let nextWidth) = diag else {
+                Issue.record("Expected obscuredBehindNotch for iconX=\(iconX), got \(diag)")
+                return
+            }
+            #expect(passWidth == 38)
+            #expect(nextWidth == 38)
+        }
+    }
 }

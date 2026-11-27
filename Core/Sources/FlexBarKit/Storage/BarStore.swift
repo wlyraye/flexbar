@@ -56,6 +56,10 @@ public final class BarStore {
 
         self.memory = SectionMemory(sections: sections, hiddenOrder: order)
         self.titles = defaults.data(forKey: Self.titlesKey).flatMap { try? Self.decodeTitles($0) } ?? [:]
+        if self.memory.hiddenOrder != SectionMemory.deduplicated(order) {
+            Log.memory.notice("sanitized stale non-hidden entries from remembered hidden order")
+            saveHiddenOrder()
+        }
     }
 
     public static func markFirstRun(defaults: UserDefaults = .standard) {
