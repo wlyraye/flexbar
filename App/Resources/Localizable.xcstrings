@@ -1,0 +1,1448 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Always Hidden icons are arranged only in Settings → Layout." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「始终隐藏」图标仅在「设置 → 布局」中调整。"
+          }
+        }
+      }
+    },
+    "Click the FlexBar arrow to expand or collapse Hidden icons inline." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按 FlexBar 箭头可在菜单栏中原地展开或收起「隐藏」图标。"
+          }
+        }
+      }
+    },
+    "Couldn’t move that icon. Try dragging it again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法移动该图标，请再试一次。"
+          }
+        }
+      }
+    },
+    "FlexBar Always Hidden Separator" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 始终隐藏分隔符"
+          }
+        }
+      }
+    },
+    "FlexBar Hidden Separator" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 隐藏分隔符"
+          }
+        }
+      }
+    },
+    "Hold ⌘ and drag an icon in the menu bar to move it into or out of FlexBar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 ⌘ 在菜单栏中拖动图标，即可将其移入或移出 FlexBar。"
+          }
+        }
+      }
+    },
+    "How FlexBar Works" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 使用说明"
+          }
+        }
+      }
+    },
+    "Hold ⌘ and drag icons between Visible and Hidden in the menu bar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 ⌘ 拖动菜单栏图标，可在「可见」和「隐藏」分区之间移动。"
+          }
+        }
+      }
+    },
+    "Arrange Always Hidden icons in Settings → Layout." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「设置 → 布局」中调整「始终隐藏」分区的图标。"
+          }
+        }
+      }
+    },
+    "Allow Accessibility access to remember and restore icon sections." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授予辅助功能权限后，FlexBar 即可记住并恢复图标所在的分区。"
+          }
+        }
+      }
+    },
+    "Only arranged here; never shown by clicking the FlexBar icon" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在此处调整；点按 FlexBar 图标不会显示"
+          }
+        }
+      }
+    },
+    "Icon Placement" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图标分区"
+          }
+        }
+      }
+    },
+    "The layout editor needs the Accessibility permission." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布局编辑器需要辅助功能权限。"
+          }
+        }
+      }
+    },
+    "%@ (doesn’t fit in the menu bar)" : {
+      "comment" : "Tile tooltip; the argument is the icon name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（菜单栏空间不足，无法显示）"
+          }
+        }
+      }
+    },
+    "%@ (fixed by the system; can’t be moved)" : {
+      "comment" : "Tile tooltip; the argument is the icon name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（由系统固定，无法移动）"
+          }
+        }
+      }
+    },
+    "%@ — %@" : {
+      "comment" : "VoiceOver label of a menu bar icon: the app name, then the icon's own description",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ — %2$@"
+          }
+        }
+      }
+    },
+    "%@, %@" : {
+      "comment" : "VoiceOver value of an icon in the layout editor: its section, then its state",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，%2$@"
+          }
+        }
+      }
+    },
+    "%lld" : {
+      "shouldTranslate" : false
+    },
+    "%lld always-hidden icons" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld always-hidden icon"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld always-hidden icons"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个始终隐藏的图标"
+          }
+        }
+      }
+    },
+    "%lld hidden icons" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hidden icon"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hidden icons"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个隐藏的图标"
+          }
+        }
+      }
+    },
+    "%lld hidden · %lld always hidden" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld 个隐藏 · %2$lld 个始终隐藏"
+          }
+        }
+      }
+    },
+    "%lld icons are off-screen (e.g. behind the notch) and have no preview, but can still be dragged." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld icon is off-screen (e.g. behind the notch) and has no preview, but can still be dragged."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld icons are off-screen (e.g. behind the notch) and have no preview, but can still be dragged."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个图标因菜单栏空间不足（如被刘海遮挡）无法显示截图，但仍可拖动。"
+          }
+        }
+      }
+    },
+    "About" : {
+      "comment" : "Settings tab",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于"
+          }
+        }
+      }
+    },
+    "About FlexBar" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于 FlexBar"
+          }
+        }
+      }
+    },
+    "Accessibility" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助功能"
+          }
+        }
+      }
+    },
+    "Accessibility Required" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要辅助功能权限"
+          }
+        }
+      }
+    },
+    "Allow FlexBar to launch at login in System Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要在系统设置中允许 FlexBar 登录时启动。"
+          }
+        }
+      }
+    },
+    "Always Hidden" : {
+      "comment" : "Menu bar section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终隐藏"
+          }
+        }
+      }
+    },
+    "Always shown in the menu bar" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终显示在菜单栏中"
+          }
+        }
+      }
+    },
+    "Arrange Icons…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排布图标…"
+          }
+        }
+      }
+    },
+    "Automatic" : {
+      "comment" : "Display mode",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动"
+          }
+        }
+      }
+    },
+    "Automatically check for updates" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动检查更新"
+          }
+        }
+      }
+    },
+    "Behavior" : {
+      "comment" : "Settings tab",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行为"
+          }
+        }
+      }
+    },
+    "Can’t Find FlexBar’s Separator" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到 FlexBar 的分隔符"
+          }
+        }
+      }
+    },
+    "Can’t Read Menu Bar Icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取菜单栏图标"
+          }
+        }
+      }
+    },
+    "Check for Updates…" : {
+      "comment" : "FlexBar icon context menu item",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新…"
+          }
+        }
+      }
+    },
+    "Checks GitHub Releases once a day and asks before installing." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每天从 GitHub Releases 检查一次，安装前会先询问你。"
+          }
+        }
+      }
+    },
+    "Close Window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭窗口"
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝"
+          }
+        }
+      }
+    },
+    "Couldn’t move “%@”. Try again." : {
+      "comment" : "Layout editor error toast when moving a menu bar icon fails; the argument is the icon's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法移动「%@」，请重试。"
+          }
+        }
+      }
+    },
+    "Couldn’t turn off launch at login: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法关闭登录时启动：%@"
+          }
+        }
+      }
+    },
+    "Couldn’t turn on launch at login: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法开启登录时启动：%@"
+          }
+        }
+      }
+    },
+    "Cut" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪切"
+          }
+        }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
+          }
+        }
+      }
+    },
+    "Don’t show again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再显示"
+          }
+        }
+      }
+    },
+    "Drag icons into the Hidden section in the layout editor." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在布局编辑器中把图标拖进「隐藏」分区。"
+          }
+        }
+      }
+    },
+    "Drag icons to rearrange them. The menu bar updates to match." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动图标来重新排列，菜单栏会同步移动。"
+          }
+        }
+      }
+    },
+    "Drag to move it to another position or section." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动以移到其他位置或分区。"
+          }
+        }
+      }
+    },
+    "Drop icons here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖到这里"
+          }
+        }
+      }
+    },
+    "Edit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑"
+          }
+        }
+      }
+    },
+    "Existing icons start out in the Hidden section. Open the layout editor and drag the ones you use often back to Visible." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现有图标默认都在「隐藏」分区。打开布局编辑器，把常用的图标拖回「可见」分区。"
+          }
+        }
+      }
+    },
+    "Existing icons stay in Always Hidden until Accessibility is granted, then move to Hidden automatically." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授予辅助功能权限前，现有图标暂留「始终隐藏」，授权后自动移到「隐藏」。"
+          }
+        }
+      }
+    },
+    "FlexBar" : {
+      "shouldTranslate" : false
+    },
+    "FlexBar Panel" : {
+      "comment" : "Display mode\nAccessibility label of the FlexBar Panel panel",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar Panel"
+          }
+        }
+      }
+    },
+    "FlexBar Separator" : {
+      "comment" : "Accessibility label of FlexBar's section separator status items",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 分隔符"
+          }
+        }
+      }
+    },
+    "FlexBar can’t hide icons on macOS %lld. An update is on the way." : {
+      "comment" : "Notice shown on a macOS version FlexBar can't manage the menu bar on; the number is the macOS major version",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 目前无法在 macOS %lld 上隐藏图标。更新即将推出。"
+          }
+        }
+      }
+    },
+    "FlexBar needs the Accessibility permission to read and move icons. Screen Recording is optional: it shows real images of the icons." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 需要辅助功能权限来读取和移动图标。屏幕录制权限是可选的：用于显示图标的真实图像。"
+          }
+        }
+      }
+    },
+    "FlexBar, update available" : {
+      "comment" : "Accessibility label of the FlexBar menu bar icon while an update is waiting to be installed",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar，有可用更新"
+          }
+        }
+      }
+    },
+    "FlexBar’s separator isn’t in the menu bar.\nFlexBar will retry automatically. If this keeps happening, try relaunching FlexBar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 的分隔符不在菜单栏中。\nFlexBar 会自动重试；若一直如此，请尝试重新启动 FlexBar。"
+          }
+        }
+      }
+    },
+    "General" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通用"
+          }
+        }
+      }
+    },
+    "Grant Access" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权"
+          }
+        }
+      }
+    },
+    "Grant Access…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权…"
+          }
+        }
+      }
+    },
+    "Grant Screen Recording to see real icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授予屏幕录制权限以显示真实图标"
+          }
+        }
+      }
+    },
+    "Granted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已授权"
+          }
+        }
+      }
+    },
+    "Hidden" : {
+      "comment" : "Menu bar section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏"
+          }
+        }
+      }
+    },
+    "Hidden icons appear in a panel below the menu bar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏的图标显示在菜单栏下方的面板中。"
+          }
+        }
+      }
+    },
+    "Hidden icons expand in the menu bar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏的图标在菜单栏内展开。"
+          }
+        }
+      }
+    },
+    "Hide FlexBar" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏 FlexBar"
+          }
+        }
+      }
+    },
+    "Hide Others" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏其他"
+          }
+        }
+      }
+    },
+    "Hiding and showing icons doesn’t require any permissions." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏与显示图标不需要任何权限。"
+          }
+        }
+      }
+    },
+    "In Menu Bar" : {
+      "comment" : "Display mode",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏内"
+          }
+        }
+      }
+    },
+    "Restore icon sections" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复图标所在的分区"
+          }
+        }
+      }
+    },
+    "Keep your menu bar tidy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让菜单栏保持清爽"
+          }
+        }
+      }
+    },
+    "Last checked: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次检查：%@"
+          }
+        }
+      }
+    },
+    "Launch at login" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录时启动"
+          }
+        }
+      }
+    },
+    "Layout" : {
+      "comment" : "Settings tab",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布局"
+          }
+        }
+      }
+    },
+    "Menu Bar" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏"
+          }
+        }
+      }
+    },
+    "Menu bar icons" : {
+      "comment" : "FlexBar Panel footer on macOS 27: the panel lists the menu bar icons without saying how many of them are hidden",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏图标"
+          }
+        }
+      }
+    },
+    "Minimize" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最小化"
+          }
+        }
+      }
+    },
+    "When an app adds its icon again, move it back to its saved section." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 重新添加菜单栏图标时，将图标移回上次所在的分区。"
+          }
+        }
+      }
+    },
+    "Needs Relaunch" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要重新启动"
+          }
+        }
+      }
+    },
+    "Never checked" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从未检查"
+          }
+        }
+      }
+    },
+    "No Hidden Icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有隐藏的图标"
+          }
+        }
+      }
+    },
+    "No Menu Bar Icons Found" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有读取到菜单栏图标"
+          }
+        }
+      }
+    },
+    "Not Now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍后"
+          }
+        }
+      }
+    },
+    "Not granted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未授权"
+          }
+        }
+      }
+    },
+    "Open Layout Editor" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开布局编辑器"
+          }
+        }
+      }
+    },
+    "Open Login Items Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开登录项设置"
+          }
+        }
+      }
+    },
+    "Open System Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开系统设置"
+          }
+        }
+      }
+    },
+    "Opens System Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开系统设置"
+          }
+        }
+      }
+    },
+    "Opens this icon’s menu" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开该图标的菜单"
+          }
+        }
+      }
+    },
+    "Optional" : {
+      "comment" : "Onboarding: tag next to a permission that is an optional upgrade",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选"
+          }
+        }
+      }
+    },
+    "Shows the actual menu bar icons in Layout. Without access, Layout uses app icons." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于在「布局」中显示实际的菜单栏图标。未授权时显示 App 图标。"
+          }
+        }
+      }
+    },
+    "Paste" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴"
+          }
+        }
+      }
+    },
+    "Permissions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限"
+          }
+        }
+      }
+    },
+    "Quit FlexBar" : {
+      "comment" : "FlexBar icon context menu item",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出 FlexBar"
+          }
+        }
+      }
+    },
+    "Reading the menu bar…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取菜单栏…"
+          }
+        }
+      }
+    },
+    "Redo" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重做"
+          }
+        }
+      }
+    },
+    "Refresh" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新"
+          }
+        }
+      }
+    },
+    "Relaunch" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新启动"
+          }
+        }
+      }
+    },
+    "Relaunch FlexBar after granting access" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权后需要重新启动 FlexBar"
+          }
+        }
+      }
+    },
+    "Relaunches FlexBar" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新启动 FlexBar"
+          }
+        }
+      }
+    },
+    "Required for layout" : {
+      "comment" : "Onboarding: tag next to a permission that FlexBar needs",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布局编辑所需"
+          }
+        }
+      }
+    },
+    "Waiting for permission…" : {
+      "comment" : "Onboarding: tag next to a permission that FlexBar needs",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待授权…"
+          }
+        }
+      }
+    },
+    "Used to arrange icons in Layout and restore their saved sections." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于在「布局」中移动图标，以及将图标恢复到已保存的分区。"
+          }
+        }
+      }
+    },
+    "Retrying automatically…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在自动重试…"
+          }
+        }
+      }
+    },
+    "Screen Recording" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕录制"
+          }
+        }
+      }
+    },
+    "Screen Recording (optional)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕录制（可选）"
+          }
+        }
+      }
+    },
+    "Select All" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全选"
+          }
+        }
+      }
+    },
+    "Settings…" : {
+      "comment" : "FlexBar icon context menu item",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置…"
+          }
+        }
+      }
+    },
+    "Show All" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部显示"
+          }
+        }
+      }
+    },
+    "Show earlier icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示前面的图标"
+          }
+        }
+      }
+    },
+    "Show hidden icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示方式"
+          }
+        }
+      }
+    },
+    "Show more icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更多图标"
+          }
+        }
+      }
+    },
+    "Shown when you click the FlexBar icon" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击 FlexBar 图标时显示"
+          }
+        }
+      }
+    },
+    "Shown when you ⌥-click the FlexBar icon" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 ⌥ 点击 FlexBar 图标时显示"
+          }
+        }
+      }
+    },
+    "The FlexBar Panel needs the Accessibility permission." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar Panel 需要辅助功能权限。"
+          }
+        }
+      }
+    },
+    "The FlexBar Panel needs the Accessibility permission. Until it’s granted, hidden icons expand in the menu bar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar Panel 需要辅助功能权限；授权之前，隐藏的图标会在菜单栏内展开。"
+          }
+        }
+      }
+    },
+    "The menu bar icons can’t be read right now. Refresh to try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏图标暂时读不到，可以刷新一次再试。"
+          }
+        }
+      }
+    },
+    "The system didn’t return any menu bar icons.\nFlexBar will retry automatically. If this keeps happening, try relaunching FlexBar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统没有返回任何菜单栏图标。\nFlexBar 会自动重试；若一直如此，请尝试重新启动 FlexBar。"
+          }
+        }
+      }
+    },
+    "This version of macOS decides how many icons the menu bar shows, so FlexBar keeps the arrangement you set here rather than reporting which icons are hidden." : {
+      "comment" : "Layout editor footer on macOS 27: the sections are the user\u2019s arrangement, and the menu bar itself decides how many icons fit",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 macOS 自行决定菜单栏显示多少个图标，因此 FlexBar 只保留你在这里设置的排列，不会报告哪些图标被隐藏。"
+          }
+        }
+      }
+    },
+    "This version of macOS isn’t supported yet" : {
+      "comment" : "Notice shown on a macOS version FlexBar can't manage the menu bar on (snowflake menu, Settings)",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚不支持此版本的 macOS"
+          }
+        }
+      }
+    },
+    "Turn on FlexBar in System Settings, then relaunch." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在系统设置中打开 FlexBar 的开关，然后重新启动。"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销"
+          }
+        }
+      }
+    },
+    "Update Available…" : {
+      "comment" : "FlexBar icon context menu item shown when an update is waiting to be installed",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有可用更新…"
+          }
+        }
+      }
+    },
+    "Updates" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新"
+          }
+        }
+      }
+    },
+    "Used to move icons between sections and to click icons in the FlexBar Panel." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于在分区之间移动图标，以及在 FlexBar Panel 中点击图标。"
+          }
+        }
+      }
+    },
+    "Uses the FlexBar Panel on displays with a notch, the menu bar elsewhere." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刘海屏使用 FlexBar Panel，其他屏幕在菜单栏内展开。"
+          }
+        }
+      }
+    },
+    "Version %@" : {
+      "comment" : "About tab: version",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本 %@"
+          }
+        }
+      }
+    },
+    "Visible" : {
+      "comment" : "Menu bar section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可见"
+          }
+        }
+      }
+    },
+    "Welcome to FlexBar" : {
+      "comment" : "Onboarding window title",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎使用 FlexBar"
+          }
+        }
+      }
+    },
+    "Window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口"
+          }
+        }
+      }
+    },
+    "You can also ⌘-drag icons right in the menu bar. Icons with a lock are fixed by the system." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "也可以按住 ⌘ 直接在菜单栏中拖动图标；带锁的图标由系统固定。"
+          }
+        }
+      }
+    },
+    "You’re all set" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一切就绪"
+          }
+        }
+      }
+    },
+    "doesn’t fit in the menu bar" : {
+      "comment" : "VoiceOver: state of an icon in the layout editor",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏空间不足"
+          }
+        }
+      }
+    },
+    "fixed by the system" : {
+      "comment" : "VoiceOver: state of an icon in the layout editor",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由系统固定"
+          }
+        }
+      }
+    },
+    "moving" : {
+      "comment" : "VoiceOver: state of an icon in the layout editor",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移动"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

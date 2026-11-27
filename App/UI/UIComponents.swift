@@ -1,0 +1,377 @@
+import AppKit
+import FlexBarKit
+import SwiftUI
+
+// MARK: - Settings Tabs & Pane Sizing
+
+/// Standard macOS toolbar tabs for the FlexBar Settings window.
+enum SettingsTab: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case layout
+    case behavior
+    case about
+
+    var id: Self { self }
+
+    static func from(_ rawValue: String) -> SettingsTab {
+        if rawValue == "general" { return .behavior }
+        return SettingsTab(rawValue: rawValue) ?? .layout
+    }
+
+    var title: String {
+        switch self {
+        case .layout: String(localized: "Layout", comment: "Settings tab")
+        case .behavior: String(localized: "Behavior", comment: "Settings tab")
+        case .about: String(localized: "About", comment: "Settings tab")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .layout: "square.grid.3x1.below.line.grid.1x2"
+        case .behavior: "slider.horizontal.3"
+        case .about: "info.circle"
+        }
+    }
+}
+
+/// Reports the content height of one settings tab to its container so the window smoothly fits each tab.
+@MainActor
+final class SettingsHeightReporter {
+    private(set) var height: CGFloat?
+    var onChange: ((CGFloat) -> Void)?
+
+    func report(_ newHeight: CGFloat) {
+        guard newHeight > 0, newHeight != height else { return }
+        height = newHeight
+        onChange?(newHeight)
+    }
+}
+
+/// Root wrapper for one settings tab: fixes width to 640 pt and reports natural vertical height to the window.
+struct SettingsPane<Content: View>: View {
+    static var width: CGFloat { 640 }
+
+    let reporter: SettingsHeightReporter
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .frame(width: Self.width)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reporter.report($0) }
+    }
+}
+
+// MARK: - Shared Window & Form Components
+
+/// `NSVisualEffectView` blurred backdrop for SwiftUI views when needed.
+struct VisualEffectBackground: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView(frame: .zero)
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+        view.blendingMode = blendingMode
+    }
+}
+
+/// Circular SF Symbol badge (colored gradient with a white glyph).
+struct SymbolBadge: View {
+    static let size: CGFloat = 28
+
+    let symbol: String
+    let tint: Color
+    var diameter: CGFloat = Self.size
+
+    var body: some View {
+        Image(systemName: symbol)
+            .symbolRenderingMode(.hierarchical)
+            .font(.system(size: (diameter * 13 / 28).rounded(), weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
+            .background(tint.gradient, in: .circle)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A row inside a settings card: title (and optional explanation below it) on the left, control on the right.
+struct SettingRow<Accessory: View>: View {
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey?
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            accessory
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Section container matching Layout's visual language: translucent gray window backdrop with a bright white glass card.
+struct SettingsCard<Content: View>: View {
+    static var cornerRadius: CGFloat { 18 }
+
+    var title: LocalizedStringKey?
+    var symbol: String?
+    var footer: LocalizedStringKey?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title {
+                HStack(spacing: 8) {
+                    if let symbol {
+                        Image(systemName: symbol)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .padding(.leading, 2)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                content
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Color.clear
+                    .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius))
+            }
+
+            if let footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            }
+        }
+    }
+}
+
+/// Small inline error or informational notice inside a form row.
+struct InlineNotice: View {
+    let text: String
+    var symbol = "exclamationmark.triangle.fill"
+    var tint: Color = .red
+
+    var body: some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(.subheadline)
+        .foregroundStyle(tint)
+        .transition(.opacity)
+    }
+}
+
+/// Shared localized notice copy when running on an unsupported macOS version.
+enum UnsupportedOSCopy {
+    static var title: String {
+        String(localized: "This version of macOS isn’t supported yet")
+    }
+
+    static var detail: String {
+        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        return String(localized: "FlexBar can’t hide icons on macOS \(major). An update is on the way.")
+    }
+}
+
+/// Grouped-form notice row for unsupported macOS versions.
+struct UnsupportedOSNotice: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            SymbolBadge(symbol: "exclamationmark.triangle.fill", tint: .orange, diameter: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(UnsupportedOSCopy.title)
+                    .font(.headline)
+                Text(UnsupportedOSCopy.detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Item Appearance & Glyphs
+
+extension BarItem {
+    /// Tooltip / accessibility name: AX description for system modules (e.g. "Wi-Fi"), localized app name otherwise.
+    @MainActor var displayName: String {
+        let systemOwners: Set<String> = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+        let description = axDescription.flatMap { $0.isEmpty ? nil : $0 }
+        if let bundleID, systemOwners.contains(bundleID) {
+            return description ?? windowTitle
+        }
+        if let pid, let appName = NSRunningApplication(processIdentifier: pid)?.localizedName {
+            return appName
+        }
+        if let bundleID, let name = AppIconCache.shared.displayName(for: bundleID) {
+            return name
+        }
+        return description ?? (windowTitle.isEmpty ? String(localized: "Menu Bar Item") : windowTitle)
+    }
+
+    /// VoiceOver label: app name followed by the item's own description when distinct.
+    @MainActor var accessibilityName: String {
+        let name = displayName
+        guard let detail = axDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !detail.isEmpty, detail != name else { return name }
+        return String(
+            localized: "\(name) — \(detail)",
+            comment: "VoiceOver label of a menu bar icon: the app name, then the icon's own description"
+        )
+    }
+}
+
+/// Lightweight in-memory cache of app icons and localized display names for fallback Layout tiles.
+@MainActor
+final class AppIconCache {
+    static let shared = AppIconCache()
+    private var icons: [String: NSImage] = [:]
+    private var names: [String: String] = [:]
+
+    func icon(for bundleID: String?) -> NSImage? {
+        guard let bundleID else { return nil }
+        if let cached = icons[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icons[bundleID] = icon
+        return icon
+    }
+
+    func displayName(for bundleID: String) -> String? {
+        if let cached = names[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let name = FileManager.default.displayName(atPath: url.path)
+        names[bundleID] = name
+        return name
+    }
+}
+
+/// Renders a menu bar item's glyph: monochrome template mask -> colored capture -> system SF Symbol / app icon
+/// (with optional disambiguating label) -> placeholder dashed symbol.
+struct ItemGlyph: View {
+    let item: BarItem
+    let image: CGImage?
+    var template: CGImage?
+    let appIcon: NSImage?
+    var appIconSize: CGFloat = 20
+    var imageSize: CGSize?
+    var label: String?
+
+    private var size: CGSize { imageSize ?? item.frame.size }
+    private var symbol: String? { ItemFallbackAppearance.symbol(for: item) }
+
+    var body: some View {
+        if let template {
+            Image(decorative: template, scale: 1)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .foregroundStyle(.primary)
+                .frame(width: size.width, height: size.height)
+        } else if let image {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size.width, height: size.height)
+        } else if symbol != nil || appIcon != nil {
+            if let label, size.width >= ItemFallbackAppearance.minLabelWidth {
+                HStack(spacing: 3) {
+                    fallbackIcon(size: 15)
+                    Text(label)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 4)
+            } else if let label {
+                VStack(spacing: 1) {
+                    fallbackIcon(size: 14)
+                    Text(label)
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 2)
+            } else {
+                fallbackIcon(size: appIconSize)
+            }
+        } else {
+            Image(systemName: "questionmark.square.dashed")
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func fallbackIcon(size: CGFloat) -> some View {
+        if let symbol {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.8, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: size, height: size)
+        } else if let appIcon {
+            Image(nsImage: appIcon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Measures fallback label widths so text tiles aren't unnecessarily clipped before live captures arrive.
+enum FallbackLabelMetrics {
+    static func tileWidth(for item: BarItem, label: String?) -> CGFloat {
+        let itemWidth = item.frame.width
+        guard let label else { return itemWidth }
+        let font = NSFont.systemFont(
+            ofSize: ItemFallbackAppearance.labelFontSize(itemWidth: itemWidth),
+            weight: .medium
+        )
+        let text = ceil((label as NSString).size(withAttributes: [.font: font]).width) + 1
+        return ItemFallbackAppearance.tileWidth(itemWidth: itemWidth, labelTextWidth: text)
+    }
+}
+
+extension GlyphTone {
+    /// Backing plate color for colored icons with near-pure-white or near-pure-black outlines.
+    var plateColor: Color {
+        switch self {
+        case .light: Color.black.opacity(0.55)
+        case .dark: Color.white.opacity(0.7)
+        }
+    }
+}

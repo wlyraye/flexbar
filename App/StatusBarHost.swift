@@ -1,0 +1,458 @@
+import AppKit
+import FlexBarKit
+import Foundation
+
+/// Owns FlexBar's three macOS 26 `NSStatusItem` controls (`AlwaysHiddenSeparator`, `HiddenSeparator`, `Icon`).
+@MainActor
+final class StatusBarHost: NSObject {
+    var onIconClick: ((Bool, Bool) -> Void)?
+    var onOpenSettings: (() -> Void)?
+    var onOpenOnboarding: (() -> Void)?
+    var onIconWindowMoved: (() -> Void)?
+    var replicaIconsProvider: () -> [CGDirectDisplayID: CGRect] = { [:] }
+    var canManageItemsProvider: () -> Bool = { true }
+    var isSupportedOSProvider: () -> Bool = { true }
+
+    private var iconItem: NSStatusItem?
+    private var hiddenSeparator: SeparatorItem?
+    private var alwaysHiddenSeparator: SeparatorItem?
+    private var iconImageView: NSImageView?
+
+    private var iconWindowObservation: NSObjectProtocol?
+    private var replicaMonitor: EventMonitorPair?
+    private var replicaTracker = ReplicaClickTracker()
+
+    private var currentExpansion: ExpansionState = .collapsed
+    private var unsafeSeparators: Set<CGWindowID> = []
+    private(set) var isRecreatingControls = false
+
+    private static let iconSymbolConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+
+    private static func positionKey(_ autosave: String) -> String {
+        "NSStatusItem Preferred Position \(autosave)"
+    }
+
+    var controlFrames: BarControlFrames {
+        BarControlFrames(
+            icon: iconItem?.button?.window.map { Coordinates.cgRect(fromAppKit: $0.frame) },
+            hidden: hiddenSeparator?.cgFrame,
+            alwaysHidden: alwaysHiddenSeparator?.cgFrame
+        )
+    }
+
+    func installManaged() {
+        guard iconItem == nil else { return }
+        seedAndSanitizeLaunchPositions()
+        createStatusItems()
+        applyExpansion(.collapsed)
+        installReplicaClickMonitor()
+    }
+
+    func installNoticeOnly() {
+        guard iconItem == nil else { return }
+        let key = Self.positionKey(BarControlNames.icon)
+        if UserDefaults.standard.object(forKey: key) == nil {
+            UserDefaults.standard.set(0.0, forKey: key)
+        }
+        iconItem = makeIconItem()
+    }
+
+    func applyExpansion(_ state: ExpansionState, unsafeSeparators: Set<CGWindowID> = [],
+                        controlIDs: BarControlIDs? = nil) {
+        currentExpansion = state
+        self.unsafeSeparators = unsafeSeparators
+
+        let hUnsafe = controlIDs.map { unsafeSeparators.contains($0.hiddenSeparator) } ?? false
+        let ahUnsafe = controlIDs.map { unsafeSeparators.contains($0.alwaysHiddenSeparator) } ?? false
+
+        switch state {
+        case .collapsed:
+            hiddenSeparator?.mode = hUnsafe ? .zero : .pushOut
+            alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
+        case .expanded:
+            hiddenSeparator?.mode = .zero
+            alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
+        case .expandedAll:
+            hiddenSeparator?.mode = .line
+            alwaysHiddenSeparator?.mode = .line
+        }
+        updateIconSymbol()
+    }
+
+    func ensureIconVisibleFlag() {
+        if let iconItem, !iconItem.isVisible {
+            iconItem.isVisible = true
+            Log.bar.notice("restored FlexBarIcon isVisible flag")
+        }
+    }
+
+    func setHighlightSuppressed(_ suppressed: Bool) {
+        guard let button = iconItem?.button else { return }
+        button.isEnabled = !suppressed
+    }
+
+    func readPreferredPositions() -> (icon: Double, hidden: Double, alwaysHidden: Double) {
+        let d = UserDefaults.standard
+        let icon = d.object(forKey: Self.positionKey(BarControlNames.icon)) as? Double ?? 0
+        let hidden = d.object(forKey: Self.positionKey(BarControlNames.hiddenSeparator)) as? Double ?? 1
+        let ah = d.object(forKey: Self.positionKey(BarControlNames.alwaysHiddenSeparator)) as? Double ?? 10_000
+        return (icon, hidden, ah)
+    }
+
+    /// Recreates all three status items at new Preferred Positions (used during notch rescue).
+    func recreateControls(icon: Double, hidden: Double, alwaysHidden: Double) {
+        isRecreatingControls = true
+        defer { isRecreatingControls = false }
+
+        teardownIconObserver()
+        if let i = iconItem { NSStatusBar.system.removeStatusItem(i) }
+        hiddenSeparator?.remove()
+        alwaysHiddenSeparator?.remove()
+        iconItem = nil
+        hiddenSeparator = nil
+        alwaysHiddenSeparator = nil
+        iconImageView = nil
+
+        let d = UserDefaults.standard
+        d.set(icon, forKey: Self.positionKey(BarControlNames.icon))
+        d.set(hidden, forKey: Self.positionKey(BarControlNames.hiddenSeparator))
+        d.set(alwaysHidden, forKey: Self.positionKey(BarControlNames.alwaysHiddenSeparator))
+
+        createStatusItems()
+        applyExpansion(currentExpansion)
+    }
+
+    func showContextMenu() {
+        guard let iconItem, let button = iconItem.button else { return }
+        let menu = NSMenu()
+
+        if !isSupportedOSProvider() {
+            let notice = NSMenuItem(
+                title: String(localized: "This version of macOS isn’t supported yet"),
+                action: nil, keyEquivalent: ""
+            )
+            let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+            notice.subtitle = String(localized: "FlexBar can’t hide icons on macOS \(major). An update is on the way.")
+            notice.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+            notice.isEnabled = false
+            menu.addItem(notice)
+            menu.addItem(.separator())
+        } else if !canManageItemsProvider() {
+            let grant = NSMenuItem(
+                title: String(localized: "Grant Access…"),
+                action: #selector(handleGrantAccess), keyEquivalent: ""
+            )
+            grant.target = self
+            grant.image = NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil)
+            menu.addItem(grant)
+            menu.addItem(.separator())
+        }
+
+        let settings = NSMenuItem(title: String(localized: "Settings…"),
+                                  action: #selector(handleOpenSettings), keyEquivalent: "")
+        settings.target = self
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        menu.addItem(settings)
+
+        let quit = NSMenuItem(title: String(localized: "Quit FlexBar"),
+                              action: #selector(handleQuit), keyEquivalent: "")
+        quit.target = self
+        quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
+        menu.addItem(quit)
+
+        iconItem.menu = menu
+        button.performClick(nil)
+        iconItem.menu = nil
+    }
+
+    // MARK: - Private setup
+
+    private func seedAndSanitizeLaunchPositions() {
+        let d = UserDefaults.standard
+        let iconKey = Self.positionKey(BarControlNames.icon)
+        let hiddenKey = Self.positionKey(BarControlNames.hiddenSeparator)
+        let ahKey = Self.positionKey(BarControlNames.alwaysHiddenSeparator)
+
+        let firstTimeAH = d.object(forKey: ahKey) == nil
+        if d.object(forKey: iconKey) == nil { d.set(0.0, forKey: iconKey) }
+        if d.object(forKey: hiddenKey) == nil { d.set(1.0, forKey: hiddenKey) }
+        if firstTimeAH {
+            d.set(10_000.0, forKey: ahKey)
+            BarStore.markFirstRun(defaults: d)
+        }
+
+        let current = readPreferredPositions()
+        if let fixed = ControlGuard.launchPreferredPositions(
+            icon: current.icon, hidden: current.hidden, alwaysHidden: current.alwaysHidden
+        ) {
+            d.set(fixed.icon, forKey: iconKey)
+            d.set(fixed.hidden, forKey: hiddenKey)
+            d.set(fixed.alwaysHidden, forKey: ahKey)
+            Log.bar.notice("""
+                adjusted control positions on launch: icon \(current.icon, privacy: .public)→\(fixed.icon, privacy: .public), \
+                hidden \(current.hidden, privacy: .public)→\(fixed.hidden, privacy: .public), \
+                alwaysHidden \(current.alwaysHidden, privacy: .public)→\(fixed.alwaysHidden, privacy: .public)
+                """)
+        }
+    }
+
+    private func createStatusItems() {
+        // Create in macOS 26 order (`icon -> H -> AH`: earlier created = further right on ties).
+        let hiddenInitial: CGFloat = currentExpansion == .collapsed ? SeparatorItem.pushOutLength : 0
+        let alwaysHiddenInitial: CGFloat = currentExpansion == .expandedAll ? 0 : SeparatorItem.pushOutLength
+        iconItem = makeIconItem()
+        hiddenSeparator = SeparatorItem(
+            autosaveName: BarControlNames.hiddenSeparator,
+            label: String(localized: "FlexBar Hidden Separator"),
+            initialLength: hiddenInitial
+        )
+        alwaysHiddenSeparator = SeparatorItem(
+            autosaveName: BarControlNames.alwaysHiddenSeparator,
+            label: String(localized: "FlexBar Always Hidden Separator"),
+            initialLength: alwaysHiddenInitial
+        )
+        observeIconWindow()
+    }
+
+    private func makeIconItem() -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = BarControlNames.icon
+        item.isVisible = true
+        if let button = item.button {
+            button.setAccessibilityLabel("FlexBar")
+            button.target = self
+            button.action = #selector(iconButtonAction(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+            let iv = NSImageView()
+            iv.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "FlexBar")
+            iv.symbolConfiguration = Self.iconSymbolConfig
+            iv.imageScaling = .scaleNone
+            iv.translatesAutoresizingMaskIntoConstraints = false
+            iv.setAccessibilityElement(false)
+            button.addSubview(iv)
+            NSLayoutConstraint.activate([
+                iv.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                iv.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            ])
+            iconImageView = iv
+        }
+        return item
+    }
+
+    private func updateIconSymbol() {
+        let name = currentExpansion == .collapsed ? "chevron.left" : "chevron.right"
+        iconImageView?.image = NSImage(systemSymbolName: name, accessibilityDescription: "FlexBar")
+    }
+
+    private func observeIconWindow() {
+        teardownIconObserver()
+        guard let win = iconItem?.button?.window else { return }
+        iconWindowObservation = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: win, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onIconWindowMoved?() }
+        }
+    }
+
+    private func teardownIconObserver() {
+        if let token = iconWindowObservation {
+            NotificationCenter.default.removeObserver(token)
+            iconWindowObservation = nil
+        }
+    }
+
+    private func installReplicaClickMonitor() {
+        replicaMonitor?.invalidate()
+        replicaMonitor = EventMonitorPair(
+            mask: [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp],
+            onGlobal: { [weak self] event in
+                guard let self, !SyntheticEventFilter.isFromSelf(event) else { return }
+                let replicas = self.replicaIconsProvider()
+                guard !replicas.isEmpty else { return }
+                switch event.type {
+                case .leftMouseDown, .rightMouseDown:
+                    let appKitPoint = event.window == nil ? event.locationInWindow : NSEvent.mouseLocation
+                    let pt = Coordinates.cgPoint(fromAppKit: appKitPoint)
+                    _ = self.replicaTracker.handleGlobalMouseDown(
+                        at: pt, timestamp: event.timestamp,
+                        isRightClick: event.type == .rightMouseDown,
+                        optionHeld: event.modifierFlags.contains(.option),
+                        replicaIcons: replicas
+                    )
+                case .leftMouseUp, .rightMouseUp:
+                    let appKitPoint = event.window == nil ? event.locationInWindow : NSEvent.mouseLocation
+                    let pt = Coordinates.cgPoint(fromAppKit: appKitPoint)
+                    if let synth = self.replicaTracker.handleGlobalMouseUp(
+                        at: pt, timestamp: event.timestamp,
+                        isRightClick: event.type == .rightMouseUp
+                    ) {
+                        Log.bar.notice("synthesizing missed replica icon click on display \(synth.displayID)")
+                        self.onIconClick?(synth.isRightClick, synth.optionHeld)
+                    }
+                default:
+                    break
+                }
+            },
+            onLocal: { [weak self] event in
+                guard let self, event.type == .leftMouseDown || event.type == .rightMouseDown else { return }
+                if event.window == self.iconItem?.button?.window {
+                    self.replicaTracker.handleDeliveredLocalMouseDown(timestamp: event.timestamp)
+                }
+            }
+        )
+    }
+
+    @objc private func iconButtonAction(_ sender: Any?) {
+        guard let event = NSApp.currentEvent else { return }
+        if replicaTracker.shouldIgnoreLateAction(eventTimestamp: event.timestamp) { return }
+        let isRight = event.type == .rightMouseUp || event.modifierFlags.contains(.control)
+        let isOption = event.modifierFlags.contains(.option)
+        onIconClick?(isRight, isOption)
+    }
+
+    @objc private func handleGrantAccess() { onOpenOnboarding?() }
+    @objc private func handleOpenSettings() { onOpenSettings?() }
+    @objc private func handleQuit() { NSApp.terminate(nil) }
+}
+
+/// Manages a macOS 26 H / AH separator status item.
+@MainActor
+private final class SeparatorItem {
+    enum Mode: Equatable {
+        /// `length = 10_000`: pushes everything to the left off screen.
+        case pushOut
+        /// `length = 0`, narrowed to 1 pt where possible (the system leaves a 16 pt gap by default).
+        case zero
+        /// Thin vertical line in the layout editor (`length = 8`).
+        case line
+    }
+
+    static let pushOutLength: CGFloat = 10_000
+    static let lineLength: CGFloat = 8
+
+    let item: NSStatusItem
+    var mode: Mode? {
+        didSet {
+            if mode == .zero && oldValue != .zero {
+                gaveUpNarrowing = false
+                reapplyTimes.removeAll()
+            }
+            if mode != oldValue || mode == .zero { apply() }
+        }
+    }
+
+    /// The window's content view has the constraint
+    /// `NSStatusBarContentView.width == button.superview.width + 16`,
+    /// which leaves a 16 pt gap even at length 0. Deactivate it and set the window content width to 1.
+    /// If it can't be found, keep the 16 pt.
+    private var gapConstraint: NSLayoutConstraint?
+    private var resizeObserver: NSObjectProtocol?
+    private var reapplyTimes: [ContinuousClock.Instant] = []
+    private var gaveUpNarrowing = false
+
+    init(autosaveName: String, label: String, initialLength: CGFloat = SeparatorItem.pushOutLength) {
+        item = NSStatusBar.system.statusItem(withLength: initialLength)
+        item.autosaveName = autosaveName
+        item.isVisible = true
+        if let button = item.button {
+            button.setAccessibilityLabel(label)
+            (button.cell as? NSButtonCell)?.highlightsBy = []
+        }
+        if let window = item.button?.window {
+            resizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowDidResize() }
+            }
+        }
+    }
+
+    func remove() {
+        if let resizeObserver {
+            NotificationCenter.default.removeObserver(resizeObserver)
+            self.resizeObserver = nil
+        }
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
+    var cgFrame: CGRect? {
+        item.button?.window.map { Coordinates.cgRect(fromAppKit: $0.frame) }
+    }
+
+    private func apply() {
+        guard let mode, let button = item.button else { return }
+        switch mode {
+        case .pushOut:
+            restoreGap()
+            button.image = nil
+            button.isEnabled = false
+            item.length = Self.pushOutLength
+        case .line:
+            restoreGap()
+            button.image = Self.lineImage
+            // Keep enabled, or the line is drawn in the faded disabled color; with no action, clicks do nothing.
+            button.isEnabled = true
+            item.length = Self.lineLength
+        case .zero:
+            button.image = nil
+            button.isEnabled = false
+            item.length = 0
+            narrow()
+        }
+    }
+
+    private func narrow() {
+        guard !gaveUpNarrowing, let button = item.button, let window = button.window else { return }
+        if gapConstraint == nil {
+            let constraints = window.contentView?.constraintsAffectingLayout(for: .horizontal) ?? []
+            gapConstraint = constraints.first {
+                $0.secondItem === button.superview
+                    && $0.firstAttribute == .width
+                    && $0.secondAttribute == .width
+                    && $0.constant > 0
+            } ?? constraints.first { $0.secondItem === button.superview }
+        }
+        guard let gapConstraint else { return }
+        gapConstraint.isActive = false
+        var size = window.frame.size
+        size.width = 1
+        window.setContentSize(size)
+    }
+
+    private func restoreGap() {
+        guard let gapConstraint, !gapConstraint.isActive else { return }
+        gapConstraint.isActive = true
+    }
+
+    /// The system may restore the window to 16 pt when it re-lays out the menu bar: narrow it again in `.zero`.
+    /// If the system reverts it more than 10 times within 1 second, give up narrowing (keep 16 pt) to avoid fighting it.
+    private func windowDidResize() {
+        guard mode == .zero, !gaveUpNarrowing,
+              let width = item.button?.window?.frame.width, width > 1 else { return }
+        let now = ContinuousClock.now
+        reapplyTimes = reapplyTimes.filter { now - $0 < .seconds(1) } + [now]
+        if reapplyTimes.count > 10 {
+            gaveUpNarrowing = true
+            restoreGap()
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.mode == .zero else { return }
+                self.narrow()
+            }
+        }
+    }
+
+    /// 1 pt x 14 pt rounded vertical line whose color follows the appearance (`secondaryLabelColor`).
+    static let lineImage: NSImage = {
+        let image = NSImage(size: NSSize(width: 1, height: 14), flipped: false) { rect in
+            NSColor.secondaryLabelColor.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 0.5, yRadius: 0.5).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }()
+}

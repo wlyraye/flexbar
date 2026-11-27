@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for FlexBar signed with the self-signed "FlexBar Local Signing" identity.
+-->
+<plist version="1.0">
+<dict>
+	<!-- Not sandboxed: FlexBar reads and drives other apps' menu bar items. -->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<!--
+	  Required because the local signing certificate is self-signed and carries no Team ID.
+	  Without this exception, Hardened Runtime library validation rejects Debug's
+	  FlexBar.debug.dylib at launch on macOS with SIP enabled.
+	-->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

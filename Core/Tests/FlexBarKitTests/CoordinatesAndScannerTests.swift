@@ -1,0 +1,176 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import FlexBarKit
+
+@Suite struct CoordinatesAndScannerTests {
+    @Test func appKitAndCGRectsRoundTrip() {
+        let primaryMaxY: CGFloat = 1117
+        let appKit = CGRect(x: 1200, y: 1087, width: 30, height: 30)
+        let cg = Coordinates.cgRect(fromAppKit: appKit, primaryScreenMaxY: primaryMaxY)
+        #expect(cg == CGRect(x: 1200, y: 0, width: 30, height: 30))
+        #expect(Coordinates.appKitRect(fromCG: cg, primaryScreenMaxY: primaryMaxY) == appKit)
+    }
+
+    @Test func menuBarHeightFallsBackWhenAutoHidden() {
+        #expect(Coordinates.menuBarHeight(screenMaxY: 1117, visibleMaxY: 1080, fallback: 24) == 37)
+        #expect(Coordinates.menuBarHeight(screenMaxY: 1117, visibleMaxY: 1117, fallback: 24) == 24)
+    }
+
+    @Test func parsesStatusLayerWindowsAndDropsOtherLayers() {
+        let entries: [[CFString: Any]] = [
+            [
+                kCGWindowLayer: 25,
+                kCGWindowNumber: UInt32(10),
+                kCGWindowBounds: CGRect(x: 100, y: 0, width: 28, height: 30).dictionaryRepresentation,
+                kCGWindowName: "FlexBarIcon",
+                kCGWindowIsOnscreen: true,
+            ],
+            [
+                kCGWindowLayer: 0,
+                kCGWindowNumber: UInt32(11),
+                kCGWindowBounds: CGRect(x: 0, y: 0, width: 800, height: 600).dictionaryRepresentation,
+                kCGWindowName: "NormalWindow",
+                kCGWindowIsOnscreen: true,
+            ],
+        ]
+        let parsed = WindowListParser.parse(entries)
+        #expect(parsed.count == 1)
+        #expect(parsed[0].windowID == 10)
+        #expect(parsed[0].title == "FlexBarIcon")
+    }
+
+    @Test func dropsZeroWidthUnownedOffscreenQuitWindows() {
+        let stale = RawBarWindow(windowID: 1, frame: CGRect(x: -500, y: 0, width: 0, height: 30), isOnScreen: false)
+        let ownedZero = RawBarWindow(windowID: 2, frame: CGRect(x: -500, y: 0, width: 0, height: 30), isOnScreen: false)
+        let hiddenReal = RawBarWindow(windowID: 3, frame: CGRect(x: -500, y: 0, width: 28, height: 30), isOnScreen: false)
+        let kept = WindowListParser.dropStaleQuitWindows([stale, ownedZero, hiddenReal], ownedIDs: [2])
+        #expect(kept.map(\.windowID) == [2, 3])
+    }
+
+    @Test func locatesControlsByFrameWithTitleFallback() {
+        let items = [
+            BarItem(windowID: 10, frame: CGRect(x: -8000, y: 0, width: 5000, height: 30), windowTitle: "", isOnScreen: false),
+            BarItem(windowID: 20, frame: CGRect(x: -3000, y: 0, width: 5000, height: 30), windowTitle: "", isOnScreen: false),
+            BarItem(windowID: 30, frame: CGRect(x: 1500, y: 0, width: 30, height: 30), windowTitle: "", isOnScreen: true),
+        ]
+        let frames = BarControlFrames(
+            icon: CGRect(x: 1501, y: 0, width: 30, height: 30),
+            hidden: CGRect(x: -3000, y: 0, width: 5000, height: 30),
+            alwaysHidden: CGRect(x: -8000, y: 0, width: 5000, height: 30)
+        )
+        let controls = WindowListParser.locateControls(in: items, frames: frames)
+        #expect(controls == BarControlIDs(icon: 30, hiddenSeparator: 20, alwaysHiddenSeparator: 10))
+    }
+
+    @Test func locatesAdjacentOnePointSeparatorsDistinctlyAndChecksMinY() {
+        // Two adjacent 1 pt `.zero` separators are only 1 pt apart (<= controlTolerance 2 pt) and share width 1.
+        // A decoy on a different vertical row (`y = 40`) must be rejected by `minY`.
+        let windows = [
+            RawBarWindow(windowID: 50, frame: CGRect(x: 1400, y: 40, width: 1, height: 30), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 10, frame: CGRect(x: 1400, y: 0, width: 1, height: 30), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 20, frame: CGRect(x: 1401, y: 0, width: 1, height: 30), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 30, frame: CGRect(x: 1402, y: 0, width: 30, height: 30), title: "", isOnScreen: true),
+        ]
+        let frames = BarControlFrames(
+            icon: CGRect(x: 1402, y: 0, width: 30, height: 30),
+            hidden: CGRect(x: 1401, y: 0, width: 1, height: 30),
+            alwaysHidden: CGRect(x: 1400, y: 0, width: 1, height: 30)
+        )
+        let controls = WindowListParser.locateControls(in: windows, frames: frames)
+        #expect(controls == BarControlIDs(icon: 30, hiddenSeparator: 20, alwaysHiddenSeparator: 10))
+    }
+
+    @Test func axMatchingMaximizesCardinalityOverGreedyClosestPair() {
+        // Windows midX at [100, 106], AX midX at [104, 111]: greedy would steal (106 -> 104, dist 2) and leave 100 unmatched;
+        // 1D order-preserving DP matches BOTH (100 -> 104, dist 4) and (106 -> 111, dist 5).
+        let w1 = RawBarWindow(windowID: 1, frame: CGRect(x: 90, y: 0, width: 20, height: 30))  // midX = 100
+        let w2 = RawBarWindow(windowID: 2, frame: CGRect(x: 96, y: 0, width: 20, height: 30))  // midX = 106
+        let ax1 = AXExtraItem(bundleID: "com.a", pid: 1, frame: CGRect(x: 94, y: 0, width: 20, height: 30), identityKey: "desc:A") // midX = 104
+        let ax2 = AXExtraItem(bundleID: "com.b", pid: 2, frame: CGRect(x: 101, y: 0, width: 20, height: 30), identityKey: "desc:B") // midX = 111
+
+        let matched = AccessibilityReader.match(before: [w1, w2], after: [w1, w2], axItems: [ax1, ax2])
+        #expect(matched.count == 2)
+        #expect(matched[1]?.bundleID == "com.a")
+        #expect(matched[2]?.bundleID == "com.b")
+    }
+
+    @Test func resolvesTwoSameHeightDisplaysAndExtractsReplicaIcon() {
+        let main = DisplayGeometry(id: 1, frame: CGRect(x: 0, y: 0, width: 1728, height: 1117), menuBarHeight: 30)
+        let ext = DisplayGeometry(id: 2, frame: CGRect(x: 1728, y: 0, width: 1920, height: 1080), menuBarHeight: 30)
+        let offset = ext.frame.maxX - main.frame.maxX // +1920
+
+        let real = [
+            RawBarWindow(windowID: 1, frame: CGRect(x: 1400, y: 0, width: 16, height: 30), title: BarControlNames.alwaysHiddenSeparator),
+            RawBarWindow(windowID: 2, frame: CGRect(x: 1430, y: 0, width: 16, height: 30), title: BarControlNames.hiddenSeparator),
+            RawBarWindow(windowID: 3, frame: CGRect(x: 1446, y: 0, width: 30, height: 30), title: BarControlNames.icon),
+            RawBarWindow(windowID: 4, frame: CGRect(x: 1476, y: 0, width: 28, height: 30), title: "VisibleApp"),
+        ]
+        let replicas = real.enumerated().map { idx, w in
+            RawBarWindow(windowID: CGWindowID(100 + idx),
+                         frame: w.frame.offsetBy(dx: offset, dy: 0),
+                         title: "", isOnScreen: true)
+        }
+        let controls = BarControlFrames(icon: real[2].frame, hidden: real[1].frame, alwaysHidden: real[0].frame)
+        let result = WindowListParser.resolveActiveDisplay(
+            windows: real + replicas, displays: [main, ext], mainDisplayID: 1, controls: controls
+        )
+        #expect(result?.display.id == 1)
+        #expect(result?.windows.map(\.windowID) == [1, 2, 3, 4])
+        #expect(result?.replicaIcons[2] == replicas[2].frame)
+    }
+
+    @Test func matchesStationaryWindowsToAXExtrasOneToOne() {
+        let winA = RawBarWindow(windowID: 10, frame: CGRect(x: 1000, y: 0, width: 30, height: 30))
+        let winB = RawBarWindow(windowID: 11, frame: CGRect(x: 1030, y: 0, width: 30, height: 30))
+        let winMoved = RawBarWindow(windowID: 12, frame: CGRect(x: 1060, y: 0, width: 30, height: 30))
+        let after = [winA, winB, RawBarWindow(windowID: 12, frame: CGRect(x: 1120, y: 0, width: 30, height: 30))]
+
+        let axA = AXExtraItem(bundleID: "com.test.A", pid: 1, frame: CGRect(x: 1001, y: 0, width: 30, height: 30), identityKey: "desc:A")
+        let axB = AXExtraItem(bundleID: "com.test.B", pid: 2, frame: CGRect(x: 1031, y: 0, width: 30, height: 30), identityKey: "desc:B")
+        let axC = AXExtraItem(bundleID: "com.test.C", pid: 3, frame: CGRect(x: 1060, y: 0, width: 30, height: 30), identityKey: "desc:C")
+
+        let matched = AccessibilityReader.match(before: [winA, winB, winMoved], after: after, axItems: [axA, axB, axC])
+        #expect(matched[10]?.bundleID == "com.test.A")
+        #expect(matched[11]?.bundleID == "com.test.B")
+        #expect(matched[12] == nil)
+    }
+
+    @Test func recognizesFixedSystemClockAndControlCenter() {
+        #expect(SystemFixedItems.isFixed(bundleID: SystemFixedItems.controlCenterBundleID,
+                                         axIdentifier: SystemFixedItems.clockIdentifier,
+                                         windowTitle: "", inTrailingSlots: false))
+        #expect(SystemFixedItems.isFixed(bundleID: SystemFixedItems.controlCenterBundleID,
+                                         axIdentifier: "com.apple.menuextra.wifi",
+                                         windowTitle: "", inTrailingSlots: false) == false)
+        #expect(SystemFixedItems.isFixed(bundleID: "com.thirdparty.Clock",
+                                         axIdentifier: nil, windowTitle: "Clock", inTrailingSlots: false) == false)
+    }
+
+    @Test func windowTopLeftAnchorsClampsAndRoundTrips() {
+        let screen = CGRect(x: 0, y: 40, width: 1440, height: 860)
+        let size = CGSize(width: 640, height: 420)
+
+        // Exact top-left placement inside visible screen.
+        let placed = WindowTopLeft.frame(size: size, topLeft: CGPoint(x: 200, y: 800), visibleFrames: [screen])
+        #expect(placed == CGRect(x: 200, y: 380, width: 640, height: 420))
+
+        // Clamps when sticking out right and bottom edges.
+        let clamped = WindowTopLeft.frame(size: size, topLeft: CGPoint(x: 1200, y: 200), visibleFrames: [screen])
+        #expect(clamped == CGRect(x: 800, y: 40, width: 640, height: 420))
+
+        // Top-left sitting on screen top/left edge still counts as inside.
+        let onEdge = WindowTopLeft.frame(size: size, topLeft: CGPoint(x: 0, y: 900), visibleFrames: [screen])
+        #expect(onEdge == CGRect(x: 0, y: 480, width: 640, height: 420))
+
+        // Off all visible screens (e.g. disconnected external monitor) returns nil so caller centers.
+        #expect(WindowTopLeft.frame(size: size, topLeft: CGPoint(x: 2000, y: 800), visibleFrames: [screen]) == nil)
+
+        // Encode / decode round-trip and malformed input rejection.
+        let encoded = WindowTopLeft.encode(CGPoint(x: 312.5, y: 740))
+        #expect(WindowTopLeft.decode(encoded) == CGPoint(x: 312.5, y: 740))
+        #expect(WindowTopLeft.decode("garbage") == nil)
+        #expect(WindowTopLeft.decode("10,nan") == nil)
+        #expect(WindowTopLeft.decode(nil) == nil)
+    }
+}

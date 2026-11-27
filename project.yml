@@ -1,0 +1,52 @@
+name: FlexBar
+options:
+  bundleIdPrefix: com.aououou
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+packages:
+  FlexBarKit:
+    path: Core
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "FlexBar Local Signing"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_EMIT_LOC_STRINGS: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+targets:
+  FlexBar:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - package: FlexBarKit
+    info:
+      path: App/Resources/Info.plist
+      properties:
+        CFBundleName: FlexBar
+        CFBundleDisplayName: FlexBar
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSUIElement: true
+        CFBundleAllowMixedLocalizations: true
+        CFBundleLocalizations: [en, zh-Hans]
+        LSMinimumSystemVersion: "26.0"
+        NSHumanReadableCopyright: "© 2026 Qixiang Liu"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aououou.FlexBar
+        CODE_SIGN_ENTITLEMENTS: App/Resources/FlexBar-SelfSigned.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+schemes:
+  FlexBar:
+    build:
+      targets:
+        FlexBar: all
+    run:
+      config: Debug
