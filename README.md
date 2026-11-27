@@ -57,7 +57,3 @@ out of FlexBar; Always Hidden is arranged only in Settings.
 - Bundle ID: `com.aououou.FlexBar`
 - Version: `0.1.0`
 - Signing: `FlexBar Local Signing` (self-signed, local only)
-
-## License
-
-MIT. See [LICENSE](LICENSE).
