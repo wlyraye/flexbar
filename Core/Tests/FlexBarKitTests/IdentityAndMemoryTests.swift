@@ -375,4 +375,28 @@ import Testing
         let persistedOrder = try BarStore.decodeOrder(defaults.data(forKey: BarStore.hiddenOrderKey)!)
         #expect(persistedOrder == [wechat])
     }
+
+    @Test func wedgedBetweenHiddenAndIconIgnoresOffscreenAndUnownedGhosts() {
+        let ah = BarItem(windowID: controls.alwaysHiddenSeparator,
+                         frame: CGRect(x: -8800, y: 0, width: 5000, height: 33), isOnScreen: false, isMovable: false)
+        let h = BarItem(windowID: controls.hiddenSeparator,
+                        frame: CGRect(x: -3800, y: 0, width: 5000, height: 33), isOnScreen: false, isMovable: false)
+        let icon = BarItem(windowID: controls.icon,
+                           frame: CGRect(x: 1265, y: 0, width: 32, height: 33), isOnScreen: true, isMovable: false)
+
+        let offscreenGhost = BarItem(windowID: 25221, frame: CGRect(x: 1180, y: 0, width: 32, height: 33),
+                                     isOnScreen: false, bundleID: "com.ghost", isMovable: true)
+        let unownedGhost = BarItem(windowID: 25222, frame: CGRect(x: 1200, y: 0, width: 32, height: 33),
+                                   isOnScreen: true, bundleID: nil, isMovable: true)
+        let zeroWidthGhost = BarItem(windowID: 25223, frame: CGRect(x: 1210, y: 0, width: 0, height: 33),
+                                     isOnScreen: true, bundleID: "com.zero", isMovable: true)
+        let realWedged = BarItem(windowID: 300, frame: CGRect(x: 1230, y: 0, width: 32, height: 33),
+                                 isOnScreen: true, bundleID: "com.real.app", isMovable: true)
+
+        let wedged = SectionPartitioner.wedgedBetweenHiddenAndIcon(
+            [ah, h, offscreenGhost, unownedGhost, zeroWidthGhost, realWedged, icon],
+            controls: controls
+        )
+        #expect(wedged.map(\.windowID) == [300])
+    }
 }

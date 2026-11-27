@@ -29,7 +29,8 @@ public enum SectionPartitioner {
         return layout
     }
 
-    /// Movable items that landed between the Hidden separator and `FlexBarIcon` while collapsed (need tucking left of H).
+    /// Movable on-screen owned items that landed between the Hidden separator and `FlexBarIcon` while collapsed
+    /// (need tucking left of H).
     public static func wedgedBetweenHiddenAndIcon(_ items: [BarItem], controls: BarControlIDs) -> [BarItem] {
         let byID = Dictionary(items.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
         guard let ah = byID[controls.alwaysHiddenSeparator],
@@ -42,6 +43,9 @@ public enum SectionPartitioner {
             .filter {
                 !controls.all.contains($0.windowID)
                     && $0.isMovable
+                    && $0.isOnScreen
+                    && $0.bundleID != nil
+                    && $0.frame.width > 0
                     && $0.frame.minX >= h.frame.minX
                     && $0.frame.minX < icon.frame.minX
             }

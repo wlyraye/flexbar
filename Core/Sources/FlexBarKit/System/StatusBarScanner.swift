@@ -3,6 +3,58 @@ import CoreGraphics
 import Foundation
 import Observation
 
+@_silgen_name("CGSMainConnectionID")
+private func flexBarScannerCGSMainConnectionID() -> Int32
+@_silgen_name("CGSGetActiveSpace")
+private func flexBarScannerCGSGetActiveSpace(_ connection: Int32) -> UInt64
+@_silgen_name("CGSCopyManagedDisplaySpaces")
+private func flexBarScannerCGSCopyManagedDisplaySpaces(_ connection: Int32) -> CFArray?
+@_silgen_name("CGSCopySpacesForWindows")
+private func flexBarScannerCGSCopySpacesForWindows(_ connection: Int32, _ mask: Int32, _ windowIDs: CFArray) -> CFArray?
+
+/// Filters layer-25 status bar windows to the active Space(s) across connected displays so inactive full-screen or
+/// background Space `Replicant` status windows created by macOS 26 ControlCenter never pollute scans.
+enum ActiveSpaceFilter {
+    /// `kCGSAllSpacesMask` (regular + fullscreen + system spaces).
+    private static let allSpacesMask: Int32 = 0x7
+
+    static func currentActiveSpaceIDs() -> Set<UInt64> {
+        let conn = flexBarScannerCGSMainConnectionID()
+        var active: Set<UInt64> = []
+        if let displays = flexBarScannerCGSCopyManagedDisplaySpaces(conn) as? [[String: Any]] {
+            for display in displays {
+                if let current = display["Current Space"] as? [String: Any],
+                   let id = (current["id64"] as? NSNumber)?.uint64Value,
+                   id > 0 {
+                    active.insert(id)
+                }
+            }
+        }
+        let focused = flexBarScannerCGSGetActiveSpace(conn)
+        if focused > 0 {
+            active.insert(focused)
+        }
+        return active
+    }
+
+    static func filterToActiveSpaces(_ windows: [RawBarWindow]) -> [RawBarWindow] {
+        guard !windows.isEmpty else { return [] }
+        let activeSpaces = currentActiveSpaceIDs()
+        guard !activeSpaces.isEmpty else { return windows }
+
+        let conn = flexBarScannerCGSMainConnectionID()
+        return windows.filter { win in
+            let ids = [NSNumber(value: win.windowID)] as CFArray
+            guard let spaces = flexBarScannerCGSCopySpacesForWindows(conn, allSpacesMask, ids) as? [NSNumber],
+                  !spaces.isEmpty else {
+                // Fail open if WindowServer reports no Space list; geometric deduplication still protects the scan.
+                return true
+            }
+            return spaces.contains { activeSpaces.contains($0.uint64Value) }
+        }
+    }
+}
+
 /// Raw layer-25 status bar window entry parsed from `CGWindowListCopyWindowInfo`.
 public struct RawBarWindow: Equatable, Hashable, Sendable {
     public var windowID: CGWindowID
@@ -47,12 +99,14 @@ public enum WindowListParser {
     public static func allStatusWindows() -> [RawBarWindow] {
         guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID)
             as? [[CFString: Any]] else { return [] }
-        return parse(list)
+        return ActiveSpaceFilter.filterToActiveSpaces(parse(list))
     }
 
     public static func windows(withIDs ids: Set<CGWindowID>) -> [RawBarWindow] {
-        guard !ids.isEmpty else { return [] }
-        return allStatusWindows().filter { ids.contains($0.windowID) }
+        guard !ids.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID)
+              as? [[CFString: Any]] else { return [] }
+        return parse(list).filter { ids.contains($0.windowID) }
     }
 
     public static func parse(_ entries: [[CFString: Any]]) -> [RawBarWindow] {
@@ -208,8 +262,77 @@ public enum WindowListParser {
             }
         }
 
+        let knownControls = controls.map { locateKnownControlIDs(in: resolved, frames: $0) } ?? []
+        resolved = deduplicateOverlappingSlots(resolved, knownControls: knownControls)
+        resolved = dropOffscreenReplicantsOnLiveBar(
+            resolved, active: active, iconWindow: iconWindow, knownControls: knownControls
+        )
+
         let sorted = resolved.sorted { ($0.frame.minX, $0.windowID) < ($1.frame.minX, $1.windowID) }
         return DisplayScanResult(display: active, windows: sorted, replicaIcons: replicaIcons, unresolvedCount: unresolved)
+    }
+
+    /// Defense-in-depth: real menu bar status items on one active Space occupy disjoint horizontal slots.
+    /// When two non-zero-width windows overlap by at least 50% of the narrower width (e.g. inactive-Space Replicant
+    /// twins), keep the active/authoritative window and drop the duplicate.
+    private static func deduplicateOverlappingSlots(_ windows: [RawBarWindow],
+                                                    knownControls: Set<CGWindowID>) -> [RawBarWindow] {
+        guard windows.count > 1 else { return windows }
+        var kept: [RawBarWindow] = []
+        let zeroWidth = windows.filter { $0.frame.width <= 0 }
+        let prioritized = windows
+            .filter { $0.frame.width > 0 }
+            .sorted { a, b in
+                let aCtrl = knownControls.contains(a.windowID) ? 1 : 0
+                let bCtrl = knownControls.contains(b.windowID) ? 1 : 0
+                if aCtrl != bCtrl { return aCtrl > bCtrl }
+                if a.isOnScreen != b.isOnScreen { return a.isOnScreen }
+                let aTitled = !a.title.isEmpty ? 1 : 0
+                let bTitled = !b.title.isEmpty ? 1 : 0
+                if aTitled != bTitled { return aTitled > bTitled }
+                // Persistent real status items have smaller windowIDs than Space-switch Replicants.
+                return a.windowID < b.windowID
+            }
+
+        for candidate in prioritized {
+            let overlapsKept = kept.contains { existing in
+                let overlap = min(candidate.frame.maxX, existing.frame.maxX) - max(candidate.frame.minX, existing.frame.minX)
+                let minWidth = min(candidate.frame.width, existing.frame.width)
+                return minWidth > 0 && overlap >= minWidth * 0.5
+            }
+            if !overlapsKept {
+                kept.append(candidate)
+            }
+        }
+        return kept + zeroWidth
+    }
+
+    /// Defense-in-depth: when the active menu bar is visibly on screen, real non-control status items in the live
+    /// visible region (right of the notch, or right of an on-screen `FlexBarIcon`) are physically on screen.
+    /// Non-control `isOnScreen == false` windows in that visible zone are inactive-Space ghosts and must be dropped.
+    private static func dropOffscreenReplicantsOnLiveBar(_ windows: [RawBarWindow],
+                                                         active: DisplayGeometry,
+                                                         iconWindow: RawBarWindow?,
+                                                         knownControls: Set<CGWindowID>) -> [RawBarWindow] {
+        guard windows.contains(where: \.isOnScreen) else { return windows }
+        let liveRightFloor: CGFloat?
+        if let iconWindow, iconWindow.isOnScreen {
+            if let notchRightX = active.notchRightX {
+                liveRightFloor = min(notchRightX, iconWindow.frame.minX)
+            } else {
+                liveRightFloor = iconWindow.frame.minX
+            }
+        } else {
+            liveRightFloor = active.notchRightX
+        }
+        guard let floor = liveRightFloor else { return windows }
+        return windows.filter { win in
+            if knownControls.contains(win.windowID) || win.isOnScreen || win.frame.width <= 0 {
+                return true
+            }
+            let inLiveVisibleZone = win.frame.minX >= floor - 1 && win.frame.maxX <= active.frame.maxX + 1
+            return !inLiveVisibleZone
+        }
     }
 
     private struct SegmentOffsets {

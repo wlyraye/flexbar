@@ -131,6 +131,74 @@ import Testing
         #expect(result?.replicaIcons[2] == replicas[2].frame)
     }
 
+    @Test func singleDisplayDropsOverlappingInactiveSpaceReplicants() {
+        let display = DisplayGeometry(
+            id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            menuBarHeight: 33, notchRightX: 848
+        )
+        // Exact single-display macOS 26 scenario: 8 real active-Space windows (onScreen: true) paired with
+        // 8 ControlCenter Replicant twins from an inactive full-screen Space at identical frames (onScreen: false).
+        let real: [RawBarWindow] = [
+            RawBarWindow(windowID: 21586, frame: CGRect(x: 1094, y: 0, width: 32, height: 33), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 22438, frame: CGRect(x: 1126, y: 0, width: 32, height: 33), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 9968, frame: CGRect(x: 1158, y: 0, width: 32, height: 33), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 25386, frame: CGRect(x: 1190, y: 0, width: 32, height: 33), title: "", isOnScreen: true),
+            RawBarWindow(windowID: 40, frame: CGRect(x: 1222, y: 0, width: 36, height: 33), title: "Battery", isOnScreen: true),
+            RawBarWindow(windowID: 37, frame: CGRect(x: 1258, y: 0, width: 32, height: 33), title: "ControlCenter", isOnScreen: true),
+            RawBarWindow(windowID: 36, frame: CGRect(x: 1290, y: 0, width: 32, height: 33), title: "Spotlight", isOnScreen: true),
+            RawBarWindow(windowID: 34, frame: CGRect(x: 1322, y: 0, width: 180, height: 33), title: "Clock", isOnScreen: true),
+        ]
+        let replicants: [RawBarWindow] = real.enumerated().map { idx, w in
+            RawBarWindow(windowID: CGWindowID(25211 + idx), frame: w.frame, title: "", isOnScreen: false)
+        }
+        let result = WindowListParser.resolveActiveDisplay(
+            windows: replicants + real, displays: [display], mainDisplayID: 1, controls: nil
+        )
+        #expect(result?.windows.map(\.windowID) == real.map(\.windowID))
+    }
+
+    @Test func liveBarDropsShiftedOffscreenReplicantsWithoutDroppingRealOffscreenOrHiddenBarItems() {
+        let display = DisplayGeometry(
+            id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            menuBarHeight: 33, notchRightX: 848
+        )
+        let ah = RawBarWindow(windowID: 10, frame: CGRect(x: 1000, y: 0, width: 1, height: 33),
+                              title: BarControlNames.alwaysHiddenSeparator, isOnScreen: true)
+        let h = RawBarWindow(windowID: 11, frame: CGRect(x: 1100, y: 0, width: 1, height: 33),
+                             title: BarControlNames.hiddenSeparator, isOnScreen: true)
+        let icon = RawBarWindow(windowID: 12, frame: CGRect(x: 1101, y: 0, width: 28, height: 33),
+                                title: BarControlNames.icon, isOnScreen: true)
+        let pushedLeftReal = RawBarWindow(windowID: 13, frame: CGRect(x: -4000, y: 0, width: 32, height: 33),
+                                          title: "Bob", isOnScreen: false)
+        let behindNotchReal = RawBarWindow(windowID: 14, frame: CGRect(x: 780, y: 0, width: 32, height: 33),
+                                           title: "Antigravity", isOnScreen: false)
+        let visibleBattery = RawBarWindow(windowID: 15, frame: CGRect(x: 1297, y: 0, width: 36, height: 33),
+                                          title: "Battery", isOnScreen: true)
+        let visibleClock = RawBarWindow(windowID: 16, frame: CGRect(x: 1333, y: 0, width: 170, height: 33),
+                                        title: "Clock", isOnScreen: true)
+        // Shifted offscreen inactive-Space replicant sitting in the live visible zone (right of notch & icon).
+        let shiftedGhost = RawBarWindow(windowID: 25220, frame: CGRect(x: 1200, y: 0, width: 36, height: 33),
+                                        title: "Battery", isOnScreen: false)
+
+        let controls = BarControlFrames(icon: icon.frame, hidden: h.frame, alwaysHidden: ah.frame)
+        let result = WindowListParser.resolveActiveDisplay(
+            windows: [pushedLeftReal, behindNotchReal, ah, h, icon, shiftedGhost, visibleBattery, visibleClock],
+            displays: [display], mainDisplayID: 1, controls: controls
+        )
+        #expect(result?.windows.map(\.windowID) == [13, 14, 10, 11, 12, 15, 16])
+
+        // When the entire menu bar is auto-hidden (no window is on screen), real items must NOT be dropped.
+        let hiddenBar = [
+            RawBarWindow(windowID: 12, frame: icon.frame, title: icon.title, isOnScreen: false),
+            RawBarWindow(windowID: 15, frame: visibleBattery.frame, title: "Battery", isOnScreen: false),
+        ]
+        let hiddenResult = WindowListParser.resolveActiveDisplay(
+            windows: hiddenBar, displays: [display], mainDisplayID: 1,
+            controls: BarControlFrames(icon: icon.frame, hidden: nil, alwaysHidden: nil)
+        )
+        #expect(hiddenResult?.windows.map(\.windowID) == [12, 15])
+    }
+
     @Test func matchesStationaryWindowsToAXExtrasOneToOne() {
         let winA = RawBarWindow(windowID: 10, frame: CGRect(x: 1000, y: 0, width: 30, height: 30))
         let winB = RawBarWindow(windowID: 11, frame: CGRect(x: 1030, y: 0, width: 30, height: 30))

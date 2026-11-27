@@ -53,6 +53,7 @@ final class BarCoordinator {
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
     @ObservationIgnored private var spaceObserver: NSObjectProtocol?
     @ObservationIgnored private var spaceChangeCooldownUntil: ContinuousClock.Instant?
+    @ObservationIgnored private var backgroundDragCooldownUntil: ContinuousClock.Instant?
     @ObservationIgnored private var watchdogTimer: Timer?
     @ObservationIgnored private var sweepTask: Task<Void, Never>?
     @ObservationIgnored private var isSweepRunning = false
@@ -362,6 +363,11 @@ final class BarCoordinator {
         return ContinuousClock.now < until
     }
 
+    private var isInBackgroundDragCooldown: Bool {
+        guard let until = backgroundDragCooldownUntil else { return false }
+        return ContinuousClock.now < until
+    }
+
     private func runArrangementSweep() async {
         guard isSupportedOS, !isSweepRunning, !drag.isBusy, !drag.isShuttingDown, !host.isRecreatingControls else { return }
         if let until = spaceChangeCooldownUntil, ContinuousClock.now < until {
@@ -395,7 +401,7 @@ final class BarCoordinator {
         let items = scanner.items
 
         // 2. Repair AH < H < Icon control order if disturbed.
-        if permissions.capabilities.canManageItems, state.allowsBackgroundArrangement {
+        if permissions.capabilities.canManageItems, state.allowsBackgroundArrangement, !isInBackgroundDragCooldown {
             let step = ControlGuard.nextRepairStep(controls: controls, items: items, displayBounds: display.frame)
             if case .move = step {
                 await repairControlOrder(displayBounds: display.frame)
@@ -417,9 +423,9 @@ final class BarCoordinator {
         let obscured = Set(items.filter { ControlGuard.isObscured($0, displayBounds: display.frame) }.map(\.windowID))
         let allWedgedItems = state.expansion == .collapsed ? SectionPartitioner.wedgedBetweenHiddenAndIcon(items, controls: controls) : []
         let allWedgedIDs = Set(allWedgedItems.map(\.windowID))
-        // Prune attempt counts for items that are no longer wedged; cap retries to 2 per window to prevent any drag loop.
+        // Prune attempt counts for items that are no longer wedged; try at most once per window until the next user drag.
         wedgedAttempts = wedgedAttempts.filter { allWedgedIDs.contains($0.key) }
-        let wedgedItems = allWedgedItems.filter { wedgedAttempts[$0.windowID, default: 0] < 2 }
+        let wedgedItems = allWedgedItems.filter { wedgedAttempts[$0.windowID, default: 0] < 1 }
         let wedgedIDs = allWedgedIDs
 
         var newItemIDs: Set<CGWindowID> = []
@@ -431,7 +437,7 @@ final class BarCoordinator {
             newItemIDs = Set(newItemsToMove.map(\.windowID))
         }
 
-        let canMoveNow = state.allowsBackgroundArrangement
+        let canMoveNow = state.allowsBackgroundArrangement && !isInBackgroundDragCooldown
         let outcome = store.observe(
             layout: layout,
             obscured: obscured,
@@ -507,14 +513,14 @@ final class BarCoordinator {
 
         do {
             try await drag.runTransaction {
-                var reorderBatchAborted = false
                 for plan in plans {
-                    guard self.state.allowsBackgroundArrangement, !self.isInSpaceChangeCooldown else { break }
-                    if case .reorderHidden = plan.kind, reorderBatchAborted { continue }
+                    guard self.state.allowsBackgroundArrangement,
+                          !self.isInSpaceChangeCooldown,
+                          !self.isInBackgroundDragCooldown else { break }
                     do {
                         try await self.drag.move(
                             plan.item.windowID, to: plan.target, displayBounds: display.frame,
-                            anchor: plan.anchor, yieldingToMenus: true
+                            anchor: plan.anchor, yieldingToMenus: true, maxAttempts: 1
                         )
                         Log.memory.notice("\(plan.kind.label, privacy: .public): moved \(plan.item.bundleID ?? "?", privacy: .public)")
                         switch plan.kind {
@@ -533,9 +539,14 @@ final class BarCoordinator {
                         }
                     } catch is CancellationError {
                         break
-                    } catch DragError.iconUnavailable, DragError.mouseButtonHeld, DragError.controlsDisturbed, DragError.shuttingDown {
+                    } catch DragError.mouseButtonHeld {
+                        self.backgroundDragCooldownUntil = ContinuousClock.now + .seconds(3)
+                        break
+                    } catch DragError.iconUnavailable, DragError.shuttingDown {
                         break
                     } catch {
+                        // Record the failed attempt, enter a cooldown, and abort remaining background drags so
+                        // FlexBar can never fight the user's cursor in a retry cascade.
                         Log.memory.error("\(plan.kind.label, privacy: .public) failed: \(error, privacy: .public)")
                         switch plan.kind {
                         case .alignWedged:
@@ -546,8 +557,9 @@ final class BarCoordinator {
                             self.store.markRestoreAttempted(plan.item.windowID)
                         case .reorderHidden:
                             self.store.markOrderRestoreAttempted(plan.item.windowID)
-                            reorderBatchAborted = true
                         }
+                        self.backgroundDragCooldownUntil = ContinuousClock.now + .seconds(10)
+                        break
                     }
                 }
             }
@@ -710,6 +722,7 @@ final class BarCoordinator {
         case .leftMouseUp:
             if commandDragDetector.handleMouseUp(isSynthetic: synthetic) {
                 wedgedAttempts.removeAll()
+                backgroundDragCooldownUntil = nil
                 recentUserDragUntil = ContinuousClock.now + .seconds(2)
                 Task { @MainActor in
                     // Fast post-drag burst so user drags are captured and persisted immediately.
@@ -831,9 +844,10 @@ final class BarCoordinator {
             }
 
             var dropSucceeded = false
+            backgroundDragCooldownUntil = nil
             do {
                 try await drag.runTransaction {
-                    try await self.drag.move(next.item.windowID, to: target, displayBounds: display.frame)
+                    try await self.drag.move(next.item.windowID, to: target, displayBounds: display.frame, maxAttempts: 2)
                 }
                 dropSucceeded = true
             } catch {
@@ -948,6 +962,7 @@ final class BarCoordinator {
             try await drag.runTransaction {
                 for _ in 0..<2 {
                     guard self.state.allowsBackgroundArrangement,
+                          !self.isInSpaceChangeCooldown,
                           let controls = self.currentControls() else { break }
                     let step = ControlGuard.nextRepairStep(
                         controls: controls, items: self.scanner.items, displayBounds: displayBounds
@@ -968,12 +983,16 @@ final class BarCoordinator {
                         controls: refreshedControls, items: self.scanner.items, displayBounds: displayBounds
                     )
                     guard case .move(let moveID, to: let moveTarget) = refreshedStep else { break }
-                    try await self.drag.move(moveID, to: moveTarget, displayBounds: displayBounds, checkingControls: false)
+                    try await self.drag.move(
+                        moveID, to: moveTarget, displayBounds: displayBounds,
+                        checkingControls: false, maxAttempts: 1
+                    )
                     await self.settleAndRefresh()
                 }
             }
             Log.bar.notice("repaired FlexBar control order (AH < H < Icon)")
         } catch {
+            backgroundDragCooldownUntil = ContinuousClock.now + .seconds(15)
             Log.bar.error("failed to repair FlexBar control order: \(error, privacy: .public)")
         }
         applyCurrentExpansion()
