@@ -11,16 +11,6 @@
         }
       }
     },
-    "Personal, ad-free menu bar manager for macOS." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "简洁无广告的 macOS 菜单栏管理工具。"
-          }
-        }
-      }
-    },
     "Always Hidden icons are arranged only in Settings → Layout." : {
       "localizations" : {
         "zh-Hans" : {

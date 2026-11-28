@@ -68,23 +68,17 @@ struct AboutSettingsView: View {
                 .frame(width: 96, height: 96)
                 .accessibilityHidden(true)
 
-            VStack(spacing: 5) {
-                HStack(spacing: 8) {
-                    Text("FlexBar")
-                        .font(.title2.weight(.bold))
-                    Text(Self.versionString)
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(Color.primary.opacity(0.065), in: .capsule)
-                        .textSelection(.enabled)
-                }
-
-                Text("Personal, ad-free menu bar manager for macOS.")
-                    .font(.callout)
+            HStack(spacing: 8) {
+                Text("FlexBar")
+                    .font(.title2.weight(.bold))
+                Text(Self.versionString)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(Color.primary.opacity(0.065), in: .capsule)
+                    .textSelection(.enabled)
             }
         }
     }
