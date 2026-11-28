@@ -102,17 +102,43 @@ struct SymbolBadge: View {
     }
 }
 
-/// A row inside a settings card: title (and optional explanation below it) on the left, control on the right.
+/// Soft tinted rounded-square icon badge used on leading rows in Settings cards.
+struct TintedIconBadge: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat = 28
+
+    var body: some View {
+        Image(systemName: symbol)
+            .symbolRenderingMode(.hierarchical)
+            .font(.system(size: (size * 13 / 28).rounded(), weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(tint.opacity(0.18), lineWidth: 0.5)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A row inside a settings card: optional leading badge, title (and optional explanation below it) on the left, control on the right.
 struct SettingRow<Accessory: View>: View {
+    var symbol: String?
+    var tint: Color = .accentColor
     let title: LocalizedStringKey
     var subtitle: LocalizedStringKey?
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 12) {
+            if let symbol {
+                TintedIconBadge(symbol: symbol, tint: tint)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.body)
+                    .font(.body.weight(.medium))
                 if let subtitle {
                     Text(subtitle)
                         .font(.callout)
@@ -127,30 +153,31 @@ struct SettingRow<Accessory: View>: View {
     }
 }
 
-/// Section container matching Layout's visual language: translucent gray window backdrop with a bright white glass card.
+/// Section container matching Layout's visual language: translucent gray window backdrop with a crisp white glass card.
 struct SettingsCard<Content: View>: View {
-    static var cornerRadius: CGFloat { 18 }
+    static var cornerRadius: CGFloat { 16 }
 
     var title: LocalizedStringKey?
     var symbol: String?
+    var symbolTint: Color = .secondary
     var footer: LocalizedStringKey?
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             if let title {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     if let symbol {
                         Image(systemName: symbol)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(symbolTint)
                             .frame(width: 18)
                             .accessibilityHidden(true)
                     }
                     Text(title)
                         .font(.subheadline.weight(.semibold))
                 }
-                .padding(.leading, 2)
+                .padding(.leading, 3)
             }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -162,6 +189,11 @@ struct SettingsCard<Content: View>: View {
             .background {
                 Color.clear
                     .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.065), lineWidth: 0.5)
+                    .allowsHitTesting(false)
             }
 
             if let footer {

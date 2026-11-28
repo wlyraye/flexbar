@@ -76,14 +76,16 @@ struct LayoutBoardView: View {
 
     private var editorContent: some View {
         let labels = fallbackLabels
-        return VStack(alignment: .leading, spacing: 24) {
+        return VStack(alignment: .leading, spacing: 18) {
             Label {
                 Text("Drag icons to rearrange them. The menu bar updates to match.")
             } icon: {
                 Image(systemName: "hand.draw")
+                    .foregroundStyle(.secondary)
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+            .padding(.leading, 2)
 
             ForEach(BarSection.editorOrder, id: \.self) { section in
                 SectionBand(
@@ -99,9 +101,11 @@ struct LayoutBoardView: View {
             }
 
             footer
+                .padding(.top, 2)
         }
         .padding(.horizontal, 20)
-        .padding(.bottom, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 20)
     }
 
     @ViewBuilder
@@ -172,6 +176,14 @@ extension BarSection {
         }
     }
 
+    var editorSymbolTint: Color {
+        switch self {
+        case .visible: .blue
+        case .hidden: .indigo
+        case .alwaysHidden: .secondary
+        }
+    }
+
     var editorExplanation: String {
         switch self {
         case .visible: String(localized: "Always shown in the menu bar")
@@ -193,8 +205,8 @@ private struct BandScroll: Equatable {
 }
 
 private struct SectionBand: View {
-    static let height: CGFloat = 60
-    static let cornerRadius: CGFloat = 18
+    static let height: CGFloat = 58
+    static let cornerRadius: CGFloat = 16
     static let contentInset: CGFloat = 12
     static let tileSpacing: CGFloat = 6
     static let overflowFade: CGFloat = 36
@@ -228,7 +240,7 @@ private struct SectionBand: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             header
             band
         }
@@ -238,10 +250,10 @@ private struct SectionBand: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Image(systemName: section.editorSymbol)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(section.editorSymbolTint)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             Text(section.editorTitle)
@@ -251,15 +263,15 @@ private struct SectionBand: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 7)
-                .padding(.vertical, 1)
-                .background(.quaternary, in: .capsule)
+                .padding(.vertical, 1.5)
+                .background(Color.primary.opacity(0.065), in: .capsule)
                 .contentTransition(.numericText())
             Spacer(minLength: 8)
             Text(section.editorExplanation)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .padding(.leading, 2)
+        .padding(.leading, 3)
         .animation(.snappy, value: items.count)
     }
 
@@ -270,7 +282,8 @@ private struct SectionBand: View {
                     ItemTile(
                         item: item,
                         section: section,
-                        captured: coordinator.snapshotter.snapshots[item.windowID],
+                        captured: coordinator.permissions.capabilities.canCapturePreviews
+                            ? coordinator.snapshotter.snapshot(for: item) : nil,
                         fallbackLabel: fallbackLabels[item.windowID],
                         isPending: coordinator.pendingDropIDs.contains(item.windowID),
                         isObscured: coordinator.obscuredIDs.contains(item.windowID),
@@ -356,9 +369,11 @@ private struct SectionBand: View {
                 )
         }
         .overlay {
-            RoundedRectangle(cornerRadius: Self.cornerRadius)
-                .strokeBorder(Color.accentColor, lineWidth: 2)
-                .opacity(isTargeted ? 1 : 0)
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                .strokeBorder(
+                    isTargeted ? Color.accentColor : Color.primary.opacity(0.065),
+                    lineWidth: isTargeted ? 2 : 0.5
+                )
                 .allowsHitTesting(false)
         }
         .animation(.snappy(duration: 0.2), value: isTargeted)
@@ -489,7 +504,7 @@ private struct ItemTile: View {
 
     private var width: CGFloat {
         let own = max(item.frame.width, 16)
-        guard captured == nil else { return own + 8 }
+        if let captured { return max(own, captured.size.width) + 8 }
         return max(own, FallbackLabelMetrics.tileWidth(for: item, label: fallbackLabel)) + 8
     }
 
@@ -557,7 +572,7 @@ private struct ItemTile: View {
         .background(background, in: shape)
         .animation(.easeOut(duration: 0.15), value: captured != nil)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
     }
 
     private var background: Color {

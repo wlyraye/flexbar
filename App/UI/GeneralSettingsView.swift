@@ -2,7 +2,7 @@ import FlexBarKit
 import ServiceManagement
 import SwiftUI
 
-/// Behavior tab: matches Layout's gray vibrancy backdrop + bright white glass cards, keeping "How FlexBar Works".
+/// Behavior tab: matches Layout's gray vibrancy backdrop + crisp white glass cards, with "How FlexBar Works" at top.
 struct GeneralSettingsView: View {
     let coordinator: BarCoordinator
 
@@ -10,31 +10,39 @@ struct GeneralSettingsView: View {
         @Bindable var preferences = coordinator.preferences
 
         VStack(alignment: .leading, spacing: 18) {
-            SettingsCard(title: "How FlexBar Works", symbol: "lightbulb") {
-                VStack(alignment: .leading, spacing: 9) {
-                    Label(
-                        String(localized: "Click the FlexBar arrow to expand or collapse Hidden icons inline."),
-                        systemImage: "chevron.left.square"
+            SettingsCard(title: "How FlexBar Works", symbol: "sparkles", symbolTint: .blue) {
+                VStack(alignment: .leading, spacing: 11) {
+                    GuideRow(
+                        symbol: "chevron.left.circle.fill",
+                        tint: .blue,
+                        text: "Click the FlexBar arrow to expand or collapse Hidden icons inline."
                     )
-                    Label(
-                        String(localized: "Hold ⌘ and drag an icon in the menu bar to move it into or out of FlexBar."),
-                        systemImage: "command.square"
+                    Divider()
+                        .opacity(0.45)
+                    GuideRow(
+                        symbol: "command",
+                        tint: .indigo,
+                        text: "Hold ⌘ and drag an icon in the menu bar to move it into or out of FlexBar."
                     )
-                    Label(
-                        String(localized: "Always Hidden icons are arranged only in Settings → Layout."),
-                        systemImage: "eye.slash"
+                    Divider()
+                        .opacity(0.45)
+                    GuideRow(
+                        symbol: "lock.fill",
+                        tint: .purple,
+                        text: "Always Hidden icons are arranged only in Settings → Layout."
                     )
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
             }
 
             SettingsCard(
                 title: "Icon Placement",
                 symbol: "square.grid.2x2",
+                symbolTint: .indigo,
                 footer: coordinator.isSupportedOS ? nil : LocalizedStringKey(UnsupportedOSCopy.detail)
             ) {
                 SettingRow(
+                    symbol: "arrow.uturn.backward.circle",
+                    tint: .blue,
                     title: "Restore icon sections",
                     subtitle: "When an app adds its icon again, move it back to its saved section."
                 ) {
@@ -46,7 +54,7 @@ struct GeneralSettingsView: View {
 
                 if coordinator.isSupportedOS && !coordinator.permissions.capabilities.canManageItems {
                     Divider()
-                        .opacity(0.5)
+                        .opacity(0.45)
                     HStack(spacing: 12) {
                         InlineNotice(
                             text: String(localized: "Allow Accessibility access to remember and restore icon sections."),
@@ -62,12 +70,31 @@ struct GeneralSettingsView: View {
             }
             .disabled(!coordinator.isSupportedOS)
 
-            SettingsCard(title: "General", symbol: "gearshape") {
+            SettingsCard(title: "General", symbol: "gearshape", symbolTint: .secondary) {
                 LaunchAtLoginRow()
             }
         }
-        .padding(20)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 20)
         .animation(.snappy, value: coordinator.permissions.capabilities.canManageItems)
+    }
+}
+
+private struct GuideRow: View {
+    let symbol: String
+    let tint: Color
+    let text: LocalizedStringKey
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            TintedIconBadge(symbol: symbol, tint: tint, size: 26)
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.primary.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -78,7 +105,12 @@ private struct LaunchAtLoginRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SettingRow(title: "Launch at login") {
+            SettingRow(
+                symbol: "power",
+                tint: .green,
+                title: "Launch at login",
+                subtitle: "Automatically start FlexBar when you sign in."
+            ) {
                 Toggle("Launch at login", isOn: Binding(get: { status == .enabled }, set: { setEnabled($0) }))
                     .labelsHidden()
                     .toggleStyle(.switch)

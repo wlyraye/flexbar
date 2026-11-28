@@ -2,7 +2,7 @@ import AppKit
 import FlexBarKit
 import SwiftUI
 
-/// About tab: app icon, version, and permissions styled to match Layout's gray backdrop + white glass cards.
+/// About tab: app icon, version badge, tagline, and permissions styled to match Layout's gray backdrop + white glass cards.
 struct AboutSettingsView: View {
     let coordinator: BarCoordinator
 
@@ -10,7 +10,7 @@ struct AboutSettingsView: View {
         let permissions = coordinator.permissions
         VStack(spacing: 20) {
             header
-                .padding(.top, 8)
+                .padding(.top, 10)
 
             if !coordinator.isSupportedOS {
                 SettingsCard {
@@ -20,9 +20,12 @@ struct AboutSettingsView: View {
                 SettingsCard(
                     title: "Permissions",
                     symbol: "lock.shield",
+                    symbolTint: .blue,
                     footer: "Hiding and showing icons doesn’t require any permissions."
                 ) {
                     PermissionRow(
+                        symbol: "accessibility",
+                        tint: .blue,
                         title: "Accessibility",
                         subtitle: "Used to arrange icons in Layout and restore their saved sections.",
                         status: permissions.accessibilityGranted ? .granted : .notGranted,
@@ -30,9 +33,11 @@ struct AboutSettingsView: View {
                     )
 
                     Divider()
-                        .opacity(0.5)
+                        .opacity(0.45)
 
                     PermissionRow(
+                        symbol: "rectangle.dashed.badge.record",
+                        tint: .indigo,
                         title: "Screen Recording (optional)",
                         subtitle: "Shows the actual menu bar icons in Layout. Without access, Layout uses app icons.",
                         status: permissions.screenRecordingGranted
@@ -56,17 +61,31 @@ struct AboutSettingsView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
+                .interpolation(.high)
                 .frame(width: 96, height: 96)
                 .accessibilityHidden(true)
-            Text("FlexBar")
-                .font(.title.weight(.semibold))
-            Text(Self.versionString)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
+
+            VStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    Text("FlexBar")
+                        .font(.title2.weight(.bold))
+                    Text(Self.versionString)
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Color.primary.opacity(0.065), in: .capsule)
+                        .textSelection(.enabled)
+                }
+
+                Text("Personal, ad-free menu bar manager for macOS.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -84,6 +103,8 @@ private struct PermissionRow: View {
         case granted
     }
 
+    let symbol: String
+    let tint: Color
     let title: LocalizedStringKey
     let subtitle: LocalizedStringKey
     let status: Status
@@ -93,6 +114,8 @@ private struct PermissionRow: View {
 
     var body: some View {
         SettingRow(
+            symbol: symbol,
+            tint: tint,
             title: title,
             subtitle: status == .needsRelaunch ? "Turn on FlexBar in System Settings, then relaunch." : subtitle
         ) {
@@ -100,13 +123,18 @@ private struct PermissionRow: View {
             case .granted:
                 Label {
                     Text("Granted")
-                        .foregroundStyle(.secondary)
                 } icon: {
                     Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.green)
                 }
-                .font(.callout)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.green)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.green.opacity(0.13), in: .capsule)
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.green.opacity(0.22), lineWidth: 0.5)
+                }
                 .transition(.blurReplace)
             case .needsRelaunch:
                 HStack(spacing: 8) {
