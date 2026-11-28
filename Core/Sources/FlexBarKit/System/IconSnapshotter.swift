@@ -150,7 +150,7 @@ struct GlyphPixels {
     }
 }
 
-/// In-memory captured preview of a menu bar item (lives only while Settings → Layout is open).
+/// Captured preview of a menu bar item, shown in Settings → Layout (cached across sessions by stable identity).
 public struct CapturedIcon: Sendable {
     public var image: CGImage
     /// Template mask for monochrome glyphs so SwiftUI tints them with `.primary` on adaptive glass; `nil` for colored icons.
@@ -174,29 +174,137 @@ public struct CapturedIcon: Sendable {
     }
 }
 
-/// Lightweight, on-demand icon snapshotter for Settings → Layout.
+/// On-demand icon snapshotter for Settings → Layout with a persistent preview cache.
 ///
-/// Captures only while the Layout editor is open, keeps results purely in memory (zero disk cache, zero background
-/// timers), and falls back cleanly when Screen Recording is not granted.
+/// Screen captures happen only while the Layout editor is open (never during normal menu bar use). Each capture is
+/// stored twice: per live window ID for the current session, and per stable `ItemIdentity` in a small PNG cache under
+/// `~/Library/Caches`, so the next time Layout opens (even after relaunching FlexBar) real icons appear instantly while
+/// a quiet background capture refreshes them. The cache is purged when Screen Recording access is not available.
 @MainActor
 @Observable
 public final class IconSnapshotter {
+    /// Fresh captures from the current run, keyed by live window ID.
     public private(set) var snapshots: [CGWindowID: CapturedIcon] = [:]
-    @ObservationIgnored private var generation: UInt64 = 0
+    /// Persistent previews keyed by stable identity (`bundleID` + AX key); survive Settings close and relaunch.
+    public private(set) var cachedByIdentity: [String: CapturedIcon] = [:]
 
-    public init() {}
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var capturedAt: [String: Date] = [:]
+    @ObservationIgnored private var lastFullCapture: ContinuousClock.Instant?
+    @ObservationIgnored private let cacheDirectory: URL?
+    @ObservationIgnored private var hasLoadedCache = false
+    @ObservationIgnored private var isDiskCachePurged = false
+
+    /// Cached entries not refreshed for this long are dropped on load.
+    nonisolated static let cacheMaxAge: TimeInterval = 30 * 24 * 3600
+    /// Upper bound on persisted previews.
+    nonisolated static let cacheMaxEntries = 160
+    /// Interval after which an open Layout editor re-captures every visible icon (keeps clock / battery current).
+    public nonisolated static let fullRefreshInterval: Duration = .seconds(30)
+    /// Cached previews are reused only when the live icon has roughly the same size.
+    nonisolated static let widthTolerance: CGFloat = 24
+    nonisolated static let heightTolerance: CGFloat = 2
+
+    private nonisolated static let indexFileName = "index.json"
+    private nonisolated static let ioQueue = DispatchQueue(label: "com.aououou.FlexBar.icon-cache", qos: .utility)
+
+    public nonisolated static var defaultCacheDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.aououou.FlexBar", isDirectory: true)
+            .appendingPathComponent("IconPreviews", isDirectory: true)
+    }
+
+    /// - Parameter cacheDirectory: Where persistent previews live; `nil` keeps the cache in memory only (tests).
+    public init(cacheDirectory: URL? = nil) {
+        self.cacheDirectory = cacheDirectory
+    }
 
     var currentGeneration: UInt64 { generation }
 
+    // MARK: Lookup
+
+    public nonisolated static func cacheKey(for item: BarItem) -> String? {
+        guard let identity = item.identity else { return nil }
+        return "\(identity.bundleID)\u{1F}\(identity.key)"
+    }
+
+    /// Best available preview for `item`: this run's capture of the live window, else a persistent cached preview of
+    /// the same identity with a compatible size.
+    public func snapshot(for item: BarItem) -> CapturedIcon? {
+        if let fresh = snapshots[item.windowID] { return fresh }
+        guard let key = Self.cacheKey(for: item), let cached = cachedByIdentity[key],
+              Self.isCompatible(cached: cached.size, live: item.frame.size) else { return nil }
+        return cached
+    }
+
+    public nonisolated static func isCompatible(cached: CGSize, live: CGSize) -> Bool {
+        guard live.width > 0, live.height > 0 else { return true }
+        return abs(cached.width - live.width) <= widthTolerance && abs(cached.height - live.height) <= heightTolerance
+    }
+
+    /// Whether visible `items` need a capture: some lack a fresh capture of their current size, or the last full pass is stale.
+    public func needsCapture(items: [BarItem]) -> Bool {
+        if let last = lastFullCapture, ContinuousClock.now - last >= Self.fullRefreshInterval { return true }
+        if lastFullCapture == nil { return true }
+        return items.contains { item in
+            guard item.isOnScreen, item.frame.width > 0, item.frame.height > 0 else { return false }
+            guard let fresh = snapshots[item.windowID] else { return true }
+            return abs(fresh.size.width - item.frame.width) > 1 || abs(fresh.size.height - item.frame.height) > 1
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Cancels in-flight captures (their results are discarded) without dropping any cached preview.
+    public func cancelInFlight() {
+        generation &+= 1
+    }
+
+    /// Drops this run's window-keyed captures and cancels in-flight captures; persistent previews are kept.
     public func clear() {
         generation &+= 1
         snapshots.removeAll()
+        lastFullCapture = nil
+    }
+
+    /// Drops every preview, in memory and on disk (used when Screen Recording access is not available).
+    public func purgeAll() {
+        clear()
+        hasLoadedCache = true
+        cachedByIdentity.removeAll()
+        capturedAt.removeAll()
+        guard let dir = cacheDirectory, !isDiskCachePurged else { return }
+        isDiskCachePurged = true
+        Self.ioQueue.async {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    /// Loads persisted previews once (decoded off the main thread); live captures taken meanwhile always win.
+    public func loadCacheIfNeeded() async {
+        guard !hasLoadedCache else { return }
+        hasLoadedCache = true
+        guard let dir = cacheDirectory else { return }
+        let loaded = await withCheckedContinuation { (cont: CheckedContinuation<[PersistedPreview], Never>) in
+            Self.ioQueue.async { cont.resume(returning: Self.readCache(from: dir)) }
+        }
+        // A purge (Screen Recording unavailable) while the cache was loading wins over the stale disk contents.
+        guard !isDiskCachePurged else { return }
+        for entry in loaded where cachedByIdentity[entry.key] == nil {
+            cachedByIdentity[entry.key] = Self.makeCapturedIcon(from: entry.image, size: entry.size)
+            capturedAt[entry.key] = entry.capturedAt
+        }
     }
 
     @discardableResult
-    func storeSnapshot(_ icon: CapturedIcon, for windowID: CGWindowID, expectedGeneration: UInt64) -> Bool {
+    func storeSnapshot(_ icon: CapturedIcon, for windowID: CGWindowID, cacheKey: String? = nil,
+                       expectedGeneration: UInt64) -> Bool {
         guard generation == expectedGeneration else { return false }
         snapshots[windowID] = icon
+        if let cacheKey {
+            cachedByIdentity[cacheKey] = icon
+            capturedAt[cacheKey] = Date()
+        }
         return true
     }
 
@@ -208,17 +316,30 @@ public final class IconSnapshotter {
         }
     }
 
+    // MARK: Capture
+
     public func captureOnDemand(items: [BarItem], displayID: CGDirectDisplayID) async {
         let captureGeneration = generation
         let liveIDs = Set(items.map(\.windowID))
         pruneSnapshots(keeping: liveIDs)
 
-        guard CGPreflightScreenCaptureAccess() else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            purgeAll()
+            return
+        }
         let visibleTargets = items.filter { $0.isOnScreen && $0.frame.width > 0 && $0.frame.height > 0 }
         guard !visibleTargets.isEmpty else { return }
 
         let scale = NSScreen.screens.first { $0.displayID == displayID }?.backingScaleFactor
             ?? NSScreen.main?.backingScaleFactor ?? 2.0
+
+        var stored = 0
+        defer {
+            if stored > 0, generation == captureGeneration {
+                lastFullCapture = ContinuousClock.now
+                persistCache()
+            }
+        }
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -249,8 +370,11 @@ public final class IconSnapshotter {
                                                                 scale: scale, stripPixelSize: imgSize),
                               let cropped = strip.cropping(to: cropRect),
                               Self.hasVisiblePixels(cropped) else { continue }
-                        _ = storeSnapshot(Self.makeCapturedIcon(from: cropped, size: item.frame.size),
-                                          for: item.windowID, expectedGeneration: captureGeneration)
+                        if storeSnapshot(Self.makeCapturedIcon(from: cropped, size: item.frame.size),
+                                         for: item.windowID, cacheKey: Self.cacheKey(for: item),
+                                         expectedGeneration: captureGeneration) {
+                            stored += 1
+                        }
                     }
                     return
                 }
@@ -270,11 +394,92 @@ public final class IconSnapshotter {
                 if let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
                    Self.hasVisiblePixels(img) {
                     guard storeSnapshot(Self.makeCapturedIcon(from: img, size: item.frame.size),
-                                        for: item.windowID, expectedGeneration: captureGeneration) else { return }
+                                        for: item.windowID, cacheKey: Self.cacheKey(for: item),
+                                        expectedGeneration: captureGeneration) else { return }
+                    stored += 1
                 }
             }
         } catch {
             Log.snapshot.error("on-demand icon snapshot failed: \(error, privacy: .public)")
+        }
+    }
+
+    // MARK: Persistence
+
+    struct PersistedPreview: Sendable {
+        var key: String
+        var image: CGImage
+        var size: CGSize
+        var capturedAt: Date
+    }
+
+    private struct IndexEntry: Codable {
+        var key: String
+        var file: String
+        var width: Double
+        var height: Double
+        var capturedAt: Date
+    }
+
+    private func persistCache() {
+        guard let dir = cacheDirectory else { return }
+        let now = Date()
+        let entries = cachedByIdentity
+            .map { key, icon in
+                PersistedPreview(key: key, image: icon.image, size: icon.size, capturedAt: capturedAt[key] ?? now)
+            }
+            .sorted { $0.capturedAt > $1.capturedAt }
+            .prefix(Self.cacheMaxEntries)
+        let snapshot = Array(entries)
+        isDiskCachePurged = false
+        Self.ioQueue.async {
+            Self.writeCache(snapshot, to: dir)
+        }
+    }
+
+    nonisolated static func writeCache(_ entries: [PersistedPreview], to dir: URL) {
+        let fm = FileManager.default
+        let staging = dir.deletingLastPathComponent()
+            .appendingPathComponent(dir.lastPathComponent + ".staging", isDirectory: true)
+        do {
+            try? fm.removeItem(at: staging)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            var index: [IndexEntry] = []
+            for (offset, entry) in entries.enumerated() {
+                let file = "\(offset).png"
+                guard let dest = CGImageDestinationCreateWithURL(
+                    staging.appendingPathComponent(file) as CFURL, "public.png" as CFString, 1, nil
+                ) else { continue }
+                CGImageDestinationAddImage(dest, entry.image, nil)
+                guard CGImageDestinationFinalize(dest) else { continue }
+                index.append(IndexEntry(key: entry.key, file: file, width: entry.size.width,
+                                        height: entry.size.height, capturedAt: entry.capturedAt))
+            }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .secondsSince1970
+            try encoder.encode(index).write(to: staging.appendingPathComponent(indexFileName), options: .atomic)
+            try? fm.removeItem(at: dir)
+            try fm.moveItem(at: staging, to: dir)
+        } catch {
+            try? fm.removeItem(at: staging)
+            Log.snapshot.error("icon preview cache write failed: \(error, privacy: .public)")
+        }
+    }
+
+    nonisolated static func readCache(from dir: URL, now: Date = Date()) -> [PersistedPreview] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent(indexFileName)),
+              let index = try? decoder.decode([IndexEntry].self, from: data) else { return [] }
+        return index.compactMap { entry in
+            guard now.timeIntervalSince(entry.capturedAt) <= cacheMaxAge,
+                  entry.width > 0, entry.height > 0,
+                  !entry.file.contains("/"),
+                  let source = CGImageSourceCreateWithURL(dir.appendingPathComponent(entry.file) as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            return PersistedPreview(key: entry.key, image: image,
+                                    size: CGSize(width: entry.width, height: entry.height),
+                                    capturedAt: entry.capturedAt)
         }
     }
 

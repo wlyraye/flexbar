@@ -107,6 +107,65 @@ import Testing
         #expect(snapshotter.snapshots.isEmpty)
     }
 
+    @MainActor
+    @Test func iconPreviewCacheServesStableIdentityAcrossSessionsAndRelaunch() async throws {
+        let ctx = try #require(CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 1, y: 1, width: 6, height: 6))
+        let img = try #require(ctx.makeImage())
+        let captured = IconSnapshotter.makeCapturedIcon(from: img, size: CGSize(width: 32, height: 33))
+
+        let liveItem = BarItem(windowID: 10, frame: CGRect(x: 1200, y: 0, width: 32, height: 33),
+                               bundleID: "com.example.app", identityKey: "desc:Example")
+        let key = try #require(IconSnapshotter.cacheKey(for: liveItem))
+        #expect(IconSnapshotter.cacheKey(for: BarItem(windowID: 11, frame: .zero)) == nil)
+
+        let snapshotter = IconSnapshotter()
+        #expect(snapshotter.storeSnapshot(captured, for: 10, cacheKey: key,
+                                          expectedGeneration: snapshotter.currentGeneration))
+
+        // Closing Layout drops window-keyed captures, but the identity cache still serves the same icon instantly,
+        // even when the app relaunched and its status item got a brand new window ID.
+        snapshotter.clear()
+        #expect(snapshotter.snapshots.isEmpty)
+        let relaunched = BarItem(windowID: 999, frame: CGRect(x: 1180, y: 0, width: 34, height: 33),
+                                 bundleID: "com.example.app", identityKey: "desc:Example")
+        #expect(snapshotter.snapshot(for: relaunched) != nil)
+
+        // Size-incompatible live icons fall back until a fresh capture arrives.
+        let resized = BarItem(windowID: 999, frame: CGRect(x: 1180, y: 0, width: 90, height: 33),
+                              bundleID: "com.example.app", identityKey: "desc:Example")
+        #expect(snapshotter.snapshot(for: resized) == nil)
+        #expect(snapshotter.needsCapture(items: [relaunched]))
+
+        // Purging (Screen Recording unavailable) drops every preview.
+        snapshotter.purgeAll()
+        #expect(snapshotter.snapshot(for: relaunched) == nil)
+        #expect(snapshotter.cachedByIdentity.isEmpty)
+
+        // Disk round trip keeps fresh entries and drops expired ones.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FlexBarIconCacheTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        IconSnapshotter.writeCache([
+            .init(key: key, image: img, size: CGSize(width: 32, height: 33), capturedAt: now),
+            .init(key: "com.old\u{1F}desc:Old", image: img, size: CGSize(width: 20, height: 33),
+                  capturedAt: now.addingTimeInterval(-IconSnapshotter.cacheMaxAge - 60)),
+        ], to: dir)
+        let reloaded = IconSnapshotter.readCache(from: dir, now: now)
+        #expect(reloaded.map(\.key) == [key])
+        #expect(reloaded.first?.size == CGSize(width: 32, height: 33))
+
+        let fresh = IconSnapshotter(cacheDirectory: dir)
+        await fresh.loadCacheIfNeeded()
+        #expect(fresh.snapshot(for: relaunched) != nil)
+    }
+
     @Test func iconSnapshotterClassifiesGlyphToneStyleMaskAndCapturedIcon() throws {
         func canvas(_ draw: (CGContext) -> Void) throws -> CGImage {
             let ctx = try #require(CGContext(

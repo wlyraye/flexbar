@@ -23,7 +23,7 @@ final class BarCoordinator {
     let preferences: UserPreferences
     let scanner = StatusBarScanner()
     let drag = DragSynthesizer()
-    let snapshotter = IconSnapshotter()
+    let snapshotter = IconSnapshotter(cacheDirectory: IconSnapshotter.defaultCacheDirectory)
     let store = BarStore()
     let host = StatusBarHost()
 
@@ -96,6 +96,9 @@ final class BarCoordinator {
         }
         host.installManaged()
         installRuntimeMonitors()
+        Task { @MainActor in
+            await snapshotter.loadCacheIfNeeded()
+        }
         Task { @MainActor in
             await settleAndRefresh()
             scheduleArrangementSweep(delay: .milliseconds(500))
@@ -185,7 +188,11 @@ final class BarCoordinator {
             return
         }
 
-        if displayLayout.values.allSatisfy(\.isEmpty) {
+        // Show the board right away from the latest scan (plus cached previews) instead of waiting for bar expansion;
+        // the active editing pass below refines it once the bar finishes expanding.
+        if !scanner.items.isEmpty, scanner.activeDisplay != nil, currentControls() != nil {
+            updateDisplayLayout()
+        } else if displayLayout.values.allSatisfy(\.isEmpty) {
             editorPhase = .loading
         }
 
@@ -216,7 +223,7 @@ final class BarCoordinator {
 
         guard state.isEditingLayout else { return }
         state.endEditing(restoring: target)
-        snapshotter.clear()
+        snapshotter.cancelInFlight()
         applyCurrentExpansion()
         Task { @MainActor in
             await settleAndRefresh()
@@ -243,7 +250,7 @@ final class BarCoordinator {
             defer { isEditorRetrying = false }
             await scanner.refresh(forceOwnershipRead: true)
             updateDisplayLayout()
-            await refreshSnapshotsIfPermitted()
+            await refreshSnapshotsIfPermitted(force: false)
         }
     }
 
@@ -308,7 +315,7 @@ final class BarCoordinator {
                 if retrying { self.isEditorRetrying = false }
                 guard self.isEditorSessionRequested, self.editorGeneration == generation else { break }
                 self.updateDisplayLayout()
-                await self.refreshSnapshotsIfPermitted()
+                await self.refreshSnapshotsIfPermitted(force: false)
             }
         }
     }
@@ -809,11 +816,16 @@ final class BarCoordinator {
         editorPhase = .ready
     }
 
-    private func refreshSnapshotsIfPermitted() async {
-        guard state.isEditingLayout, permissions.capabilities.canCapturePreviews,
-              let display = scanner.activeDisplay else { return }
+    private func refreshSnapshotsIfPermitted(force: Bool = true) async {
+        guard state.isEditingLayout, let display = scanner.activeDisplay else { return }
+        guard permissions.capabilities.canCapturePreviews else {
+            // Never keep (or show) captured previews without Screen Recording access.
+            snapshotter.purgeAll()
+            return
+        }
         let controls = currentControls()?.all ?? []
         let targets = scanner.items.filter { !controls.contains($0.windowID) }
+        guard force || snapshotter.needsCapture(items: targets) else { return }
         await snapshotter.captureOnDemand(items: targets, displayID: display.id)
     }
 
