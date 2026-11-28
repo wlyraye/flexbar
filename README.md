@@ -1,59 +1,88 @@
 # FlexBar
 
-A small, personal menu bar manager for macOS 26. It hides rarely used menu bar icons and expands them back into the
-menu bar with one click on the FlexBar icon.
+A lightweight, native menu bar manager for macOS 26. It hides rarely used menu bar icons and expands them back into the
+menu bar inline with a single click on the FlexBar icon.
 
-FlexBar is a personal project. It is not distributed publicly and has no accounts, analytics or ads.
+## Features
 
-## Status
-
-Early development. This is the first FlexBar version (`v0.1.0`); the Git history starts at this snapshot and does not
-include any external history. The app identity, bundle ID and signing identity are FlexBar, while some internal names
-still use legacy identifiers. Those will be renamed separately once the feature work settles.
+- **Inline toggle** — Click the FlexBar chevron (`‹`) in the menu bar to expand or collapse Hidden icons right in place,
+  with no floating panel.
+- **Three sections** — Organize icons into **Visible** (always shown), **Hidden** (shown on click), and **Always Hidden**
+  (arranged only in Settings → Layout).
+- **Native rearrangement** — Hold `⌘` and drag icons directly in the menu bar, or arrange them visually in **Settings →
+  Layout**.
+- **Section memory** — Remembers each icon's section and Hidden-section order across app relaunches.
+- **Lightweight & private** — Runs as a menu bar accessory (`LSUIElement`) with no Dock icon, and never captures your
+  screen during normal use.
 
 ## Requirements
+
+- **macOS 26** (Apple Silicon)
+
+## Download & Install
+
+> [!NOTE]
+> Prebuilt releases are coming soon. In the meantime, you can [build FlexBar from source](#building-from-source) below.
+
+Once releases are published:
+
+1. Download the latest `FlexBar-vX.Y.Z.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
+2. Open the disk image and drag **FlexBar.app** into your **Applications** folder.
+3. Launch **FlexBar** from Applications (or Spotlight). It lives in the menu bar with no Dock icon.
+
+## How to Use
+
+- **Expand / collapse**: Click the FlexBar icon (`‹`) in the menu bar.
+- **Move icons directly**: Hold `⌘` and drag any menu bar icon left or right across the FlexBar icon.
+- **Open Settings**: Right-click the FlexBar icon and choose **Settings…** to arrange Visible, Hidden, and Always Hidden
+  icons visually in **Layout**, or toggle login launch and section restoration in **Behavior**.
+
+## Permissions
+
+Hiding and showing menu bar icons requires **no permissions**.
+
+- **Accessibility** *(optional)* — Used by **Settings → Layout** to identify and move icons, and to restore icons back
+  to their saved sections when apps relaunch.
+- **Screen Recording** *(optional)* — Used only on demand while **Settings → Layout** is open to display actual menu bar
+  icons instead of generic app icons. Captured previews are cached locally for instant display and purged automatically
+  if access is not granted.
+
+---
+
+## Development
+
+### Prerequisites
 
 - macOS 26
 - Xcode 26.2 (Swift 6.2.3)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 
-This fork builds and runs with Xcode 26.2 on macOS 26.2. Two small Swift 6.2 compatibility fixes are already in the
-tree.
-
-## Build and run
+### Building from Source
 
 ```sh
+git clone https://github.com/wlyraye/flexbar.git
+cd flexbar
+
 ./scripts/create-signing-cert.sh   # once: creates and trusts "FlexBar Local Signing"
 make build                         # Debug build in build/DerivedData
-make test-core                     # core package tests (721 tests / 88 suites)
-make lint
+make test-core                     # Swift Testing core package tests
+make lint                          # repository lint checks
 make verify                        # build + test-core + lint
 open build/DerivedData/Build/Products/Debug/FlexBar.app
 ```
 
-The app is an accessory (`LSUIElement`) app: it has no Dock icon and lives in the menu bar.
+### Project Structure
 
-## Development handoff
+- `App/` — macOS app target (`FlexBar`): menu bar host, coordinator, system observers, SwiftUI Settings & onboarding UI,
+  and localized resources (`App/Resources/Localizable.xcstrings`).
+- `Core/` — Swift package (`FlexBarKit` & `FlexBarKitTests`):
+  - `System/` — coordinate conversion, active-Space status bar scanning, Accessibility matching, synthetic `⌘`-drag
+    engine, on-demand icon snapshotter, and permission checks.
+  - `Engine/` — state machine, section memory & ordering, control-order guard, layout planner, and logging.
+  - `Storage/` — `UserDefaults` persistence for remembered sections, Hidden order, and preferences.
 
-`main` is the only long-lived branch. The private remote is [`origin`](https://github.com/wlyraye/flexbar); there is
-no other remote. Read [HANDOFF.md](HANDOFF.md) before starting work and update it before stopping. The handoff protocol
-is in [AGENTS.md](AGENTS.md); both DSH and Codex read that file.
+### App Identity
 
-Run `make verify` and leave `git status` clean before handing the repository to the other agent. Never run two agents
-against the same checkout at the same time; use a separate `git worktree` for parallel work. Push `main` to `origin`
-before stopping; tag releases as `vX.Y.Z`.
-
-## Permissions
-
-- **Accessibility** — optional; used by the Settings layout editor to identify and move icons.
-- **Screen Recording** — optional; shows real icon images in Settings instead of app icons.
-
-Hiding and showing icons themselves needs no permissions. Hold ⌘ and drag icons in the menu bar to move them into or
-out of FlexBar; Always Hidden is arranged only in Settings.
-
-## Identity
-
-- App name: `FlexBar`
-- Bundle ID: `com.aououou.FlexBar`
-- Version: `0.1.0`
-- Signing: `FlexBar Local Signing` (self-signed, local only)
+- **App name**: `FlexBar`
+- **Bundle ID**: `com.aououou.FlexBar`
+- **Local signing identity**: `FlexBar Local Signing` (self-signed, local development only)
