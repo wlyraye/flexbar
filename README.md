@@ -9,6 +9,16 @@
   Hide your rarely used menu bar icons and expand them back into the menu bar inline with a single click.
 </p>
 
+<p align="center">
+  <a href="https://github.com/wlyraye/flexbar/releases/latest">
+    <img src="https://img.shields.io/badge/download-v0.1.1-0969da" alt="Download v0.1.1" />
+  </a>
+  <img src="https://img.shields.io/badge/macOS-26-000000" alt="macOS 26" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-4c1" alt="MIT License" />
+  </a>
+</p>
+
 ## Features
 
 - **Inline toggle** — Click the FlexBar chevron (`‹`) in the menu bar to expand or collapse Hidden icons right in place,
