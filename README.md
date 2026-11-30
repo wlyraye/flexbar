@@ -1,7 +1,12 @@
-# FlexBar
+<p align="center">
+  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" height="128" alt="FlexBar app icon" />
+</p>
 
-A lightweight, native menu bar manager for macOS 26. It hides rarely used menu bar icons and expands them back into the
-menu bar inline with a single click on the FlexBar icon.
+<h1 align="center">FlexBar</h1>
+
+<p align="center">
+  A lightweight, native menu bar manager for macOS 26. It hides rarely used menu bar icons and expands them back into the menu bar inline with a single click.
+</p>
 
 ## Features
 
