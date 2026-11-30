@@ -113,4 +113,4 @@ open build/DerivedData/Build/Products/Debug/FlexBar.app
 
 ## License
 
-FlexBar is released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).
