@@ -71,6 +71,9 @@ struct GeneralSettingsView: View {
             .disabled(!coordinator.isSupportedOS)
 
             SettingsCard(title: "General", symbol: "gearshape", symbolTint: .secondary) {
+                LanguageRow()
+                Divider()
+                    .opacity(0.45)
                 LaunchAtLoginRow()
             }
         }
@@ -78,6 +81,38 @@ struct GeneralSettingsView: View {
         .padding(.top, 10)
         .padding(.bottom, 20)
         .animation(.snappy, value: coordinator.permissions.capabilities.canManageItems)
+    }
+}
+
+private struct LanguageRow: View {
+    @State private var selection = AppLanguage.current()
+
+    var body: some View {
+        SettingRow(
+            symbol: "globe",
+            tint: .blue,
+            title: "Language",
+            subtitle: "Changing the language automatically relaunches FlexBar."
+        ) {
+            Picker("Language", selection: Binding(
+                get: { selection },
+                set: { newValue in
+                    guard newValue != selection else { return }
+                    selection = newValue
+                    newValue.apply()
+                    RelaunchTarget.save(.settings(tab: SettingsTab.behavior.rawValue))
+                    AppRelauncher.relaunch()
+                }
+            )) {
+                Text("Follow System").tag(AppLanguage.system)
+                Text(verbatim: "English").tag(AppLanguage.english)
+                Text(verbatim: "简体中文").tag(AppLanguage.simplifiedChinese)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+        .onAppear { selection = AppLanguage.current() }
     }
 }
 

@@ -166,6 +166,31 @@ import Testing
         #expect(fresh.snapshot(for: relaunched) != nil)
     }
 
+    @Test func appLanguageParsesAndRoundTripsPersistentDomainOverride() {
+        #expect(AppLanguage.from(appleLanguages: nil) == .system)
+        #expect(AppLanguage.from(appleLanguages: []) == .system)
+        #expect(AppLanguage.from(appleLanguages: ["en"]) == .english)
+        #expect(AppLanguage.from(appleLanguages: ["en-US"]) == .english)
+        #expect(AppLanguage.from(appleLanguages: ["zh-Hans"]) == .simplifiedChinese)
+        #expect(AppLanguage.from(appleLanguages: ["zh-Hans-CN"]) == .simplifiedChinese)
+        #expect(AppLanguage.from(appleLanguages: ["ja"]) == .system)
+
+        let suite = "FlexBarKitTests.Language.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(AppLanguage.current(in: defaults, domainName: suite) == .system)
+
+        AppLanguage.simplifiedChinese.apply(to: defaults)
+        #expect(AppLanguage.current(in: defaults, domainName: suite) == .simplifiedChinese)
+
+        AppLanguage.english.apply(to: defaults)
+        #expect(AppLanguage.current(in: defaults, domainName: suite) == .english)
+
+        AppLanguage.system.apply(to: defaults)
+        #expect(AppLanguage.current(in: defaults, domainName: suite) == .system)
+    }
+
     @Test func iconSnapshotterClassifiesGlyphToneStyleMaskAndCapturedIcon() throws {
         func canvas(_ draw: (CGContext) -> Void) throws -> CGImage {
             let ctx = try #require(CGContext(
