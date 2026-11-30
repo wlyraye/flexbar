@@ -95,3 +95,7 @@ open build/DerivedData/Build/Products/Debug/FlexBar.app
 - **App name**: `FlexBar`
 - **Bundle ID**: `com.aououou.FlexBar`
 - **Local signing identity**: `FlexBar Local Signing` (self-signed, local development only)
+
+## License
+
+FlexBar is released under the [MIT License](LICENSE).
