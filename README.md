@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wlyraye/flexbar/releases/latest"><img src="https://img.shields.io/badge/download-v0.1.1-0969da" alt="Download v0.1.1" /></a>
+  <a href="https://github.com/wlyraye/flexbar/releases/latest"><img src="https://img.shields.io/badge/download-v0.1.2-0969da" alt="Download v0.1.2" /></a>
   <img src="https://img.shields.io/badge/macOS-26-000000" alt="macOS 26" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c1" alt="MIT License" /></a>
 </p>
@@ -33,7 +33,7 @@
 
 ## Download & Install
 
-1. Download the latest `FlexBar-v0.1.1.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
+1. Download the latest `FlexBar-v0.1.2.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
 2. Open the disk image and drag **FlexBar.app** into your **Applications** folder.
 3. Launch **FlexBar** from Applications (or Spotlight). It lives in the menu bar with no Dock icon.
 

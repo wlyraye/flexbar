@@ -31,8 +31,8 @@ targets:
       properties:
         CFBundleName: FlexBar
         CFBundleDisplayName: FlexBar
-        CFBundleShortVersionString: "0.1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.1.2"
+        CFBundleVersion: "3"
         LSUIElement: true
         CFBundleAllowMixedLocalizations: true
         CFBundleLocalizations: [en, zh-Hans]
