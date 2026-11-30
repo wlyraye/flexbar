@@ -108,9 +108,8 @@ open build/DerivedData/Build/Products/Debug/FlexBar.app
 
 ## Acknowledgments
 
-- [Frost](https://github.com/frostbar/frost) — Referenced for macOS 26 status bar scanning, synthetic `⌘`-drag rearrangement, on-demand icon preview capture, Settings layout design, and local signing/lint scripts.
-- [Ice](https://github.com/jordanbaird/Ice) — Inspired the three-section (*Visible*, *Hidden*, *Always Hidden*) menu bar organization model and open-source macOS menu bar manager concepts.
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen) — Used to generate the Xcode project from `project.yml`.
+- [Frost](https://github.com/frostbar/frost) — Referenced for macOS status bar scanning, on-demand icon preview capture and Settings layout design.
+- [Ice](https://github.com/jordanbaird/Ice) — Inspired the three-section (*Visible*, *Hidden*, *Always Hidden*) menu bar organization model.
 
 ## License
 
