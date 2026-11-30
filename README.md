@@ -5,7 +5,7 @@
 <h1 align="center">FlexBar</h1>
 
 <p align="center">
-  A lightweight, native menu bar manager for macOS 26.
+  A lightweight, native menu bar manager for macOS 26.<br />
   Hide your rarely used menu bar icons and expand them back into the menu bar inline with a single click.
 </p>
 
