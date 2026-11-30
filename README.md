@@ -5,7 +5,8 @@
 <h1 align="center">FlexBar</h1>
 
 <p align="center">
-  A lightweight, native menu bar manager for macOS 26. It hides rarely used menu bar icons and expands them back into the menu bar inline with a single click.
+  A lightweight, native menu bar manager for macOS 26.
+  Hide your rarely used menu bar icons and expand them back into the menu bar inline with a single click.
 </p>
 
 ## Features
@@ -26,14 +27,17 @@
 
 ## Download & Install
 
-> [!NOTE]
-> Prebuilt releases are coming soon. In the meantime, you can [build FlexBar from source](#building-from-source) below.
-
-Once releases are published:
-
-1. Download the latest `FlexBar-vX.Y.Z.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
+1. Download the latest `FlexBar-v0.1.1.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
 2. Open the disk image and drag **FlexBar.app** into your **Applications** folder.
 3. Launch **FlexBar** from Applications (or Spotlight). It lives in the menu bar with no Dock icon.
+
+> [!NOTE]
+> FlexBar is currently distributed with ad-hoc signing (not Apple-notarized). On first launch, macOS Gatekeeper may warn that the developer cannot be verified. To allow it:
+>
+> - Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to FlexBar, **or**
+> - Run `xattr -cr /Applications/FlexBar.app` in Terminal and open FlexBar again.
+>
+> You can also [build FlexBar from source](#building-from-source) below.
 
 ## How to Use
 

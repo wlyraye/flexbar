@@ -1,7 +1,7 @@
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/Debug/FlexBar.app
 
-.PHONY: gen build test-core lint verify run install clean
+.PHONY: gen build release test-core lint verify run install clean
 
 gen:
 	xcodegen generate --quiet
@@ -9,6 +9,9 @@ gen:
 build: gen
 	xcodebuild -project FlexBar.xcodeproj -scheme FlexBar -configuration Debug \
 	  -destination 'platform=macOS,arch=arm64' -derivedDataPath $(DERIVED) -quiet build
+
+release: gen
+	scripts/build-release.sh
 
 test-core:
 	cd Core && swift test
