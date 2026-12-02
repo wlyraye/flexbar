@@ -21,16 +21,6 @@
         }
       }
     },
-    "Created by [Qixiang Liu](https://github.com/wlyraye)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由 [Qixiang Liu](https://github.com/wlyraye) 制作"
-          }
-        }
-      }
-    },
     "Follow System" : {
       "localizations" : {
         "zh-Hans" : {

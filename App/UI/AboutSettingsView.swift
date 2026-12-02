@@ -83,13 +83,17 @@ struct AboutSettingsView: View {
                         .textSelection(.enabled)
                 }
 
-                Text("Created by [Qixiang Liu](https://github.com/wlyraye)")
+                Text(Self.creditText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .tint(.accentColor)
             }
         }
     }
+
+    private static let creditText: AttributedString = (try? AttributedString(
+        markdown: "Created by [Qixiang Liu](https://github.com/wlyraye)"
+    )) ?? AttributedString("Created by Qixiang Liu")
 
     private static var versionString: String {
         let info = Bundle.main.infoDictionary
