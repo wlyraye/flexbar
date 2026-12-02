@@ -2,12 +2,13 @@ import AppKit
 import FlexBarKit
 import SwiftUI
 
-/// About tab: app icon, version badge, tagline, and permissions styled to match Layout's gray backdrop + white glass cards.
+/// About tab: app icon, version badge, author credit, and permissions styled to match Layout's gray backdrop + white glass cards.
 struct AboutSettingsView: View {
     let coordinator: BarCoordinator
 
     var body: some View {
         let permissions = coordinator.permissions
+        let allPermissionsGranted = permissions.accessibilityGranted && permissions.screenRecordingGranted
         VStack(spacing: 20) {
             header
                 .padding(.top, 10)
@@ -21,7 +22,7 @@ struct AboutSettingsView: View {
                     title: "Permissions",
                     symbol: "lock.shield",
                     symbolTint: .blue,
-                    footer: "Hiding and showing icons doesn’t require any permissions."
+                    footer: allPermissionsGranted ? nil : "Hiding and showing icons doesn’t require any permissions."
                 ) {
                     PermissionRow(
                         symbol: "accessibility",
@@ -68,17 +69,24 @@ struct AboutSettingsView: View {
                 .frame(width: 96, height: 96)
                 .accessibilityHidden(true)
 
-            HStack(spacing: 8) {
-                Text("FlexBar")
-                    .font(.title2.weight(.bold))
-                Text(Self.versionString)
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("FlexBar")
+                        .font(.title2.weight(.bold))
+                    Text(Self.versionString)
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Color.primary.opacity(0.065), in: .capsule)
+                        .textSelection(.enabled)
+                }
+
+                Text("Created by [Qixiang Liu](https://github.com/wlyraye)")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(Color.primary.opacity(0.065), in: .capsule)
-                    .textSelection(.enabled)
+                    .tint(.accentColor)
             }
         }
     }
