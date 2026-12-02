@@ -33,7 +33,7 @@
 
 ## Download & Install
 
-1. Download the latest `FlexBar-v0.1.2.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
+1. Download the latest `FlexBar-v0.1.3.dmg` from [GitHub Releases](https://github.com/wlyraye/flexbar/releases/latest).
 2. Open the disk image and drag **FlexBar.app** into your **Applications** folder.
 3. Launch **FlexBar** from Applications (or Spotlight). It lives in the menu bar with no Dock icon.
 
