@@ -102,6 +102,18 @@ public enum Coordinates {
         return right.minX
     }
 
+    /// Computes the minimum separator length guaranteed to push every left-hand item off screen (`x < minX`) across
+    /// all connected screen widths, avoiding oversized `10_000 pt` `IOSurface` replicant allocations on macOS 26.
+    public static func pushOutLength(screenWidths: [CGFloat]) -> CGFloat {
+        let widest = screenWidths.filter { $0.isFinite && $0 > 0 }.max() ?? 1512
+        return min(max(1200, ceil(widest) + 64), 10_000)
+    }
+
+    @MainActor
+    public static func currentPushOutLength(screens: [NSScreen] = NSScreen.screens) -> CGFloat {
+        pushOutLength(screenWidths: screens.map(\.frame.width))
+    }
+
     @MainActor
     public static func currentDisplays() -> [DisplayGeometry] {
         let screens = NSScreen.screens

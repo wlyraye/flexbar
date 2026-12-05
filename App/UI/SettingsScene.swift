@@ -19,6 +19,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private let coordinator: BarCoordinator
     private let tabs: SettingsTabViewController
+    var onWindowClosed: (() -> Void)?
     private var hasBeenShown = false
     private var isAwaitingKey = false
     private var reportedTab: SettingsTab?
@@ -154,6 +155,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         saveTopLeft()
+        warmUpTask?.cancel()
+        warmUpTask = nil
+        resizeTask?.cancel()
+        resizeTask = nil
         if isPollingPermissions {
             isPollingPermissions = false
             coordinator.permissions.endPolling()
@@ -161,6 +166,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         isAwaitingKey = false
         pauseReasons.remove(.yieldedToFlexBarIcon)
         syncEditingState(visible: false)
+        coordinator.onPresenceChanged = nil
+        coordinator.onYieldEditorToIcon = nil
+        onWindowClosed?()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {

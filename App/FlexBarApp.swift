@@ -85,7 +85,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             coordinator.preferences.selectedSettingsTab = tab
         }
         if settingsController == nil {
-            settingsController = SettingsWindowController(coordinator: coordinator)
+            let controller = SettingsWindowController(coordinator: coordinator)
+            controller.onWindowClosed = { [weak self, weak controller] in
+                Task { @MainActor in
+                    guard let self, let controller, self.settingsController === controller,
+                          controller.window?.isVisible != true else { return }
+                    self.settingsController = nil
+                }
+            }
+            settingsController = controller
         }
         settingsController?.show()
     }
@@ -96,10 +104,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if onboardingController == nil {
-            onboardingController = OnboardingWindowController(coordinator: coordinator) { [weak self] in
+            let controller = OnboardingWindowController(coordinator: coordinator) { [weak self] in
                 self?.coordinator.preferences.hasCompletedOnboarding = true
                 self?.onboardingController?.close()
             }
+            controller.onWindowClosed = { [weak self, weak controller] in
+                Task { @MainActor in
+                    guard let self, let controller, self.onboardingController === controller,
+                          controller.window?.isVisible != true else { return }
+                    self.onboardingController = nil
+                }
+            }
+            onboardingController = controller
         }
         onboardingController?.show()
     }

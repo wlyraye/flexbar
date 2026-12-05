@@ -223,7 +223,8 @@ final class BarCoordinator {
 
         guard state.isEditingLayout else { return }
         state.endEditing(restoring: target)
-        snapshotter.cancelInFlight()
+        snapshotter.clear()
+        AppIconCache.shared.clear()
         applyCurrentExpansion()
         Task { @MainActor in
             await settleAndRefresh()
@@ -661,6 +662,7 @@ final class BarCoordinator {
                 guard sig != self.lastDisplaySignature else { return }
                 self.lastDisplaySignature = sig
                 Log.bar.notice("display configuration changed; rescanning")
+                self.host.refreshPushOutLength()
                 Task { @MainActor in
                     await self.scanner.refresh()
                     if self.state.isEditingLayout { self.updateDisplayLayout() }

@@ -9,6 +9,7 @@ import SwiftUI
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let coordinator: BarCoordinator
     private let onDone: () -> Void
+    var onWindowClosed: (() -> Void)?
     private var hasBeenShown = false
     private var isPolling = false
     private var hostingController: NSHostingController<AnyView>?
@@ -94,11 +95,16 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        fitTask?.cancel()
+        fitTask = nil
         if isPolling {
             isPolling = false
             coordinator.permissions.endPolling()
         }
         coordinator.preferences.hasCompletedOnboarding = true
+        hostingController = nil
+        window?.contentView = nil
+        onWindowClosed?()
     }
 
     private func measuredContentHeight() -> CGFloat? {

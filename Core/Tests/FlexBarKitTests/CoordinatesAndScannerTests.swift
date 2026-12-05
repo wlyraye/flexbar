@@ -28,6 +28,32 @@ import Testing
                                         auxiliaryTopRight: right) == nil)
     }
 
+    @Test func pushOutLengthScalesAcrossSmallLargeAndUltrawideScreens() {
+        // Empty / invalid fallback still guarantees >= 1200 pt reliable separator width.
+        #expect(Coordinates.pushOutLength(screenWidths: []) == 1576)
+        #expect(Coordinates.pushOutLength(screenWidths: [0, -100, .nan]) == 1576)
+        // Small 11"/13" scaled width clamps to 1200 floor (>= 1000 reliability threshold).
+        #expect(Coordinates.pushOutLength(screenWidths: [1024]) == 1200)
+        // 14" MacBook Pro (1512 pt) -> 1576 pt instead of 10_000 pt.
+        #expect(Coordinates.pushOutLength(screenWidths: [1512]) == 1576)
+        // Multi-monitor: 14" MacBook Pro + 27" 5K Studio Display (2560 pt) + 32" 6K XDR (3008 pt) picks widest + 64.
+        #expect(Coordinates.pushOutLength(screenWidths: [1512, 2560]) == 2624)
+        #expect(Coordinates.pushOutLength(screenWidths: [1512, 3008]) == 3072)
+        // 49" 32:9 Ultrawide (5120 pt) -> 5184 pt; extreme virtual widths cap at 10_000 pt.
+        #expect(Coordinates.pushOutLength(screenWidths: [5120]) == 5184)
+        #expect(Coordinates.pushOutLength(screenWidths: [20_000]) == 10_000)
+
+        // Verify collapsed snapshot with dynamic H (1576 pt) + parked 16 pt off-screen AH remains reliable and droppable.
+        let display = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let controls = BarControlIDs(icon: 10, hiddenSeparator: 11, alwaysHiddenSeparator: 12)
+        let icon = BarItem(windowID: 10, frame: CGRect(x: 1259, y: 0, width: 38, height: 33), isOnScreen: true, isMovable: false)
+        let h = BarItem(windowID: 11, frame: CGRect(x: 1259 - 1576, y: 0, width: 1576, height: 33), isOnScreen: false, isMovable: false)
+        let ah = BarItem(windowID: 12, frame: CGRect(x: -440, y: 0, width: 16, height: 33), isOnScreen: false, isMovable: false)
+        #expect(LayoutPlanner.isReliableSnapshot(items: [ah, h, icon], controls: controls, displayBounds: display))
+        let drop = DragSynthesizer.dropPoint(for: .leftOf(12), targetFrame: ah.frame)
+        #expect(drop.x < ah.frame.maxX)
+    }
+
     @Test func parsesStatusLayerWindowsAndDropsOtherLayers() {
         let entries: [[CFString: Any]] = [
             [

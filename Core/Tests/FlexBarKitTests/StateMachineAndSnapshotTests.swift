@@ -191,6 +191,31 @@ import Testing
         #expect(AppLanguage.current(in: defaults, domainName: suite) == .system)
     }
 
+    @Test func detachedCropCopiesSubrectWithoutRetainingParentStrip() throws {
+        let stripW = 400, stripH = 44
+        let ctx = try #require(CGContext(
+            data: nil, width: stripW, height: stripH, bitsPerComponent: 8, bytesPerRow: stripW * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 100, y: 4, width: 32, height: 36))
+
+        var cropped: CGImage?
+        weak var weakStrip: AnyObject?
+        do {
+            let strip = try #require(ctx.makeImage())
+            weakStrip = strip
+            // CoreGraphics Y in cropping(to:) is top-left pixel coordinates.
+            cropped = IconSnapshotter.detachedCrop(of: strip, to: CGRect(x: 100, y: 4, width: 32, height: 36))
+        }
+        let result = try #require(cropped)
+        #expect(result.width == 32)
+        #expect(result.height == 36)
+        #expect(IconSnapshotter.hasVisiblePixels(result))
+        #expect(weakStrip == nil)
+    }
+
     @Test func iconSnapshotterClassifiesGlyphToneStyleMaskAndCapturedIcon() throws {
         func canvas(_ draw: (CGContext) -> Void) throws -> CGImage {
             let ctx = try #require(CGContext(

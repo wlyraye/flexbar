@@ -368,7 +368,7 @@ public final class IconSnapshotter {
                     for item in visibleTargets {
                         guard let cropRect = Self.pixelCropRect(of: item.frame, stripOrigin: origin,
                                                                 scale: scale, stripPixelSize: imgSize),
-                              let cropped = strip.cropping(to: cropRect),
+                              let cropped = Self.detachedCrop(of: strip, to: cropRect),
                               Self.hasVisiblePixels(cropped) else { continue }
                         if storeSnapshot(Self.makeCapturedIcon(from: cropped, size: item.frame.size),
                                          for: item.windowID, cacheKey: Self.cacheKey(for: item),
@@ -391,7 +391,8 @@ public final class IconSnapshotter {
                 config.backgroundColor = .clear
                 config.ignoreShadowsDisplay = true
                 let filter = SCContentFilter(desktopIndependentWindow: scWin)
-                if let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+                if let rawImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+                   let img = Self.detachedCopy(of: rawImg),
                    Self.hasVisiblePixels(img) {
                     guard storeSnapshot(Self.makeCapturedIcon(from: img, size: item.frame.size),
                                         for: item.windowID, cacheKey: Self.cacheKey(for: item),
@@ -484,6 +485,29 @@ public final class IconSnapshotter {
     }
 
     // MARK: - Pure geometry & pixel helpers
+
+    /// Copies a cropped sub-rect into an independent CPU bitmap so `SCScreenshotManager`'s wide `IOSurface` strip is
+    /// never retained by cached `CapturedIcon` entries.
+    public nonisolated static func detachedCrop(of image: CGImage, to rect: CGRect) -> CGImage? {
+        guard let sub = image.cropping(to: rect) else { return nil }
+        return detachedCopy(of: sub)
+    }
+
+    public nonisolated static func detachedCopy(of image: CGImage) -> CGImage? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let ctx = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: width * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+              ) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
+    }
 
     public nonisolated static func makeCapturedIcon(from image: CGImage, size: CGSize) -> CapturedIcon {
         let style = GlyphStyle.of(image)

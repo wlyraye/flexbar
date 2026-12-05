@@ -308,6 +308,11 @@ final class AppIconCache {
         names[bundleID] = name
         return name
     }
+
+    func clear() {
+        icons.removeAll()
+        names.removeAll()
+    }
 }
 
 /// Renders a menu bar item's glyph: monochrome template mask -> colored capture -> system SF Symbol / app icon

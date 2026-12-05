@@ -24,6 +24,8 @@ final class StatusBarHost: NSObject {
 
     private var currentExpansion: ExpansionState = .collapsed
     private var unsafeSeparators: Set<CGWindowID> = []
+    private var lastControlIDs: BarControlIDs?
+    private var lastIconSymbolName: String?
     private(set) var isRecreatingControls = false
 
     private static let iconSymbolConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
@@ -61,22 +63,47 @@ final class StatusBarHost: NSObject {
                         controlIDs: BarControlIDs? = nil) {
         currentExpansion = state
         self.unsafeSeparators = unsafeSeparators
+        self.lastControlIDs = controlIDs
+
+        let pushLen = Coordinates.currentPushOutLength()
+        hiddenSeparator?.pushOutLength = pushLen
+        alwaysHiddenSeparator?.pushOutLength = pushLen
 
         let hUnsafe = controlIDs.map { unsafeSeparators.contains($0.hiddenSeparator) } ?? false
         let ahUnsafe = controlIDs.map { unsafeSeparators.contains($0.alwaysHiddenSeparator) } ?? false
 
         switch state {
         case .collapsed:
+            // When `H` pushes out, `AH` is already pushed off-screen left of `H`; parking `AH` at natural 16 pt width
+            // avoids allocating a second multi-megabyte separator `IOSurface` while keeping `AH` distinct for drops.
+            let ahSafelyLeftOfH: Bool = {
+                guard let ahFrame = alwaysHiddenSeparator?.cgFrame,
+                      let hFrame = hiddenSeparator?.cgFrame else { return true }
+                if ahFrame.minX == 0 && hFrame.minX == 0 { return true }
+                return ahFrame.minX < hFrame.minX
+            }()
             hiddenSeparator?.mode = hUnsafe ? .zero : .pushOut
-            alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
+            if ahUnsafe {
+                alwaysHiddenSeparator?.mode = .zero
+            } else if !hUnsafe && ahSafelyLeftOfH {
+                alwaysHiddenSeparator?.mode = .parked
+            } else {
+                alwaysHiddenSeparator?.mode = .pushOut
+            }
         case .expanded:
-            hiddenSeparator?.mode = .zero
+            // Expand `AH` before narrowing `H` so Always Hidden items stay off-screen throughout the layout pass.
             alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
+            hiddenSeparator?.mode = .zero
         case .expandedAll:
             hiddenSeparator?.mode = .line
             alwaysHiddenSeparator?.mode = .line
         }
         updateIconSymbol()
+    }
+
+    /// Recomputes and applies dynamic `pushOutLength` when displays are connected, disconnected, or rescaled.
+    func refreshPushOutLength() {
+        applyExpansion(currentExpansion, unsafeSeparators: unsafeSeparators, controlIDs: lastControlIDs)
     }
 
     func ensureIconVisibleFlag() {
@@ -121,6 +148,7 @@ final class StatusBarHost: NSObject {
         iconItem = nil
         hiddenSeparator = nil
         iconImageView = nil
+        lastIconSymbolName = nil
 
         if !keepAH {
             alwaysHiddenSeparator?.remove()
@@ -135,12 +163,14 @@ final class StatusBarHost: NSObject {
         }
 
         if keepAH {
-            let hiddenInitial: CGFloat = currentExpansion == .collapsed ? SeparatorItem.pushOutLength : 0
+            let pushLen = Coordinates.currentPushOutLength()
+            let hiddenInitial: CGFloat = currentExpansion == .collapsed ? pushLen : 0
             iconItem = makeIconItem()
             hiddenSeparator = SeparatorItem(
                 autosaveName: BarControlNames.hiddenSeparator,
                 label: String(localized: "FlexBar Hidden Separator"),
-                initialLength: hiddenInitial
+                initialLength: hiddenInitial,
+                pushOutLength: pushLen
             )
             observeIconWindow()
         } else {
@@ -225,18 +255,21 @@ final class StatusBarHost: NSObject {
 
     private func createStatusItems() {
         // Create in macOS 26 order (`icon -> H -> AH`: earlier created = further right on ties).
-        let hiddenInitial: CGFloat = currentExpansion == .collapsed ? SeparatorItem.pushOutLength : 0
-        let alwaysHiddenInitial: CGFloat = currentExpansion == .expandedAll ? 0 : SeparatorItem.pushOutLength
+        let pushLen = Coordinates.currentPushOutLength()
+        let hiddenInitial: CGFloat = currentExpansion == .collapsed ? pushLen : 0
+        let alwaysHiddenInitial: CGFloat = currentExpansion == .expanded ? pushLen : 0
         iconItem = makeIconItem()
         hiddenSeparator = SeparatorItem(
             autosaveName: BarControlNames.hiddenSeparator,
             label: String(localized: "FlexBar Hidden Separator"),
-            initialLength: hiddenInitial
+            initialLength: hiddenInitial,
+            pushOutLength: pushLen
         )
         alwaysHiddenSeparator = SeparatorItem(
             autosaveName: BarControlNames.alwaysHiddenSeparator,
             label: String(localized: "FlexBar Always Hidden Separator"),
-            initialLength: alwaysHiddenInitial
+            initialLength: alwaysHiddenInitial,
+            pushOutLength: pushLen
         )
         observeIconWindow()
     }
@@ -263,12 +296,15 @@ final class StatusBarHost: NSObject {
                 iv.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             ])
             iconImageView = iv
+            lastIconSymbolName = "chevron.left"
         }
         return item
     }
 
     private func updateIconSymbol() {
         let name = currentExpansion == .collapsed ? "chevron.left" : "chevron.right"
+        guard name != lastIconSymbolName else { return }
+        lastIconSymbolName = name
         iconImageView?.image = NSImage(systemSymbolName: name, accessibilityDescription: "FlexBar")
     }
 
@@ -347,25 +383,38 @@ final class StatusBarHost: NSObject {
 @MainActor
 private final class SeparatorItem {
     enum Mode: Equatable {
-        /// `length = 10_000`: pushes everything to the left off screen.
+        /// Dynamic screen-spanning width: pushes everything to the left off screen.
         case pushOut
+        /// Off-screen idle (`length = 0`, natural 16 pt width): minimal `16 KB` surface while `H` already pushes items out.
+        case parked
         /// `length = 0`, narrowed to 1 pt where possible (the system leaves a 16 pt gap by default).
         case zero
         /// Thin vertical line in the layout editor (`length = 8`).
         case line
     }
 
-    static let pushOutLength: CGFloat = 10_000
     static let lineLength: CGFloat = 8
 
     let item: NSStatusItem
+    var pushOutLength: CGFloat {
+        didSet {
+            if mode == .pushOut, abs(pushOutLength - oldValue) > 0.5 {
+                apply()
+            }
+        }
+    }
+
     var mode: Mode? {
         didSet {
             if mode == .zero && oldValue != .zero {
                 gaveUpNarrowing = false
                 reapplyTimes.removeAll()
             }
-            if mode != oldValue || mode == .zero { apply() }
+            if mode != oldValue {
+                apply()
+            } else if mode == .zero, let width = item.button?.window?.frame.width, width > 1, !gaveUpNarrowing {
+                narrow()
+            }
         }
     }
 
@@ -378,7 +427,8 @@ private final class SeparatorItem {
     private var reapplyTimes: [ContinuousClock.Instant] = []
     private var gaveUpNarrowing = false
 
-    init(autosaveName: String, label: String, initialLength: CGFloat = SeparatorItem.pushOutLength) {
+    init(autosaveName: String, label: String, initialLength: CGFloat, pushOutLength: CGFloat) {
+        self.pushOutLength = pushOutLength
         item = NSStatusBar.system.statusItem(withLength: initialLength)
         item.autosaveName = autosaveName
         item.isVisible = true
@@ -412,19 +462,24 @@ private final class SeparatorItem {
         switch mode {
         case .pushOut:
             restoreGap()
-            button.image = nil
-            button.isEnabled = false
-            item.length = Self.pushOutLength
+            if button.image != nil { button.image = nil }
+            if button.isEnabled { button.isEnabled = false }
+            if abs(item.length - pushOutLength) > 0.5 { item.length = pushOutLength }
+        case .parked:
+            restoreGap()
+            if button.image != nil { button.image = nil }
+            if button.isEnabled { button.isEnabled = false }
+            if item.length != 0 { item.length = 0 }
         case .line:
             restoreGap()
-            button.image = Self.lineImage
+            if button.image !== Self.lineImage { button.image = Self.lineImage }
             // Keep enabled, or the line is drawn in the faded disabled color; with no action, clicks do nothing.
-            button.isEnabled = true
-            item.length = Self.lineLength
+            if !button.isEnabled { button.isEnabled = true }
+            if item.length != Self.lineLength { item.length = Self.lineLength }
         case .zero:
-            button.image = nil
-            button.isEnabled = false
-            item.length = 0
+            if button.image != nil { button.image = nil }
+            if button.isEnabled { button.isEnabled = false }
+            if item.length != 0 { item.length = 0 }
             narrow()
         }
     }
