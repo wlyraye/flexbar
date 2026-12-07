@@ -23,6 +23,7 @@ final class StatusBarHost: NSObject {
     private var replicaTracker = ReplicaClickTracker()
 
     private var currentExpansion: ExpansionState = .collapsed
+    private var compactEditorSeparators = false
     private var unsafeSeparators: Set<CGWindowID> = []
     private var lastControlIDs: BarControlIDs?
     private var lastIconSymbolName: String?
@@ -60,8 +61,9 @@ final class StatusBarHost: NSObject {
     }
 
     func applyExpansion(_ state: ExpansionState, unsafeSeparators: Set<CGWindowID> = [],
-                        controlIDs: BarControlIDs? = nil) {
+                        controlIDs: BarControlIDs? = nil, compactEditorSeparators: Bool = false) {
         currentExpansion = state
+        self.compactEditorSeparators = state == .expandedAll ? compactEditorSeparators : false
         self.unsafeSeparators = unsafeSeparators
         self.lastControlIDs = controlIDs
 
@@ -95,15 +97,23 @@ final class StatusBarHost: NSObject {
             alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
             hiddenSeparator?.mode = .zero
         case .expandedAll:
-            hiddenSeparator?.mode = .line
-            alwaysHiddenSeparator?.mode = .line
+            // Use 1 pt `.zero` separators when horizontal menu bar room is tight so the divider lines themselves never
+            // push Hidden or Always Hidden icons behind the notch or off screen.
+            let mode: SeparatorItem.Mode = compactEditorSeparators ? .zero : .line
+            hiddenSeparator?.mode = mode
+            alwaysHiddenSeparator?.mode = mode
         }
         updateIconSymbol()
     }
 
     /// Recomputes and applies dynamic `pushOutLength` when displays are connected, disconnected, or rescaled.
     func refreshPushOutLength() {
-        applyExpansion(currentExpansion, unsafeSeparators: unsafeSeparators, controlIDs: lastControlIDs)
+        applyExpansion(
+            currentExpansion,
+            unsafeSeparators: unsafeSeparators,
+            controlIDs: lastControlIDs,
+            compactEditorSeparators: compactEditorSeparators
+        )
     }
 
     func ensureIconVisibleFlag() {
@@ -176,7 +186,7 @@ final class StatusBarHost: NSObject {
         } else {
             createStatusItems()
         }
-        applyExpansion(currentExpansion)
+        applyExpansion(currentExpansion, compactEditorSeparators: compactEditorSeparators)
     }
 
     func showContextMenu() {
@@ -393,6 +403,7 @@ private final class SeparatorItem {
         case line
     }
 
+    static let zeroWidth: CGFloat = 1
     static let lineLength: CGFloat = 8
 
     let item: NSStatusItem
@@ -404,16 +415,27 @@ private final class SeparatorItem {
         }
     }
 
+    private var targetNarrowWidth: CGFloat? {
+        switch mode {
+        case .zero: Self.zeroWidth
+        case .line: Self.lineLength
+        case .pushOut, .parked, nil: nil
+        }
+    }
+
     var mode: Mode? {
         didSet {
-            if mode == .zero && oldValue != .zero {
+            if mode != oldValue, targetNarrowWidth != nil {
                 gaveUpNarrowing = false
                 reapplyTimes.removeAll()
             }
             if mode != oldValue {
                 apply()
-            } else if mode == .zero, let width = item.button?.window?.frame.width, width > 1, !gaveUpNarrowing {
-                narrow()
+            } else if let target = targetNarrowWidth,
+                      let width = item.button?.window?.frame.width,
+                      width > target + 0.5,
+                      !gaveUpNarrowing {
+                narrow(to: target)
             }
         }
     }
@@ -471,20 +493,20 @@ private final class SeparatorItem {
             if button.isEnabled { button.isEnabled = false }
             if item.length != 0 { item.length = 0 }
         case .line:
-            restoreGap()
             if button.image !== Self.lineImage { button.image = Self.lineImage }
             // Keep enabled, or the line is drawn in the faded disabled color; with no action, clicks do nothing.
             if !button.isEnabled { button.isEnabled = true }
             if item.length != Self.lineLength { item.length = Self.lineLength }
+            narrow(to: Self.lineLength)
         case .zero:
             if button.image != nil { button.image = nil }
             if button.isEnabled { button.isEnabled = false }
             if item.length != 0 { item.length = 0 }
-            narrow()
+            narrow(to: Self.zeroWidth)
         }
     }
 
-    private func narrow() {
+    private func narrow(to targetWidth: CGFloat) {
         guard !gaveUpNarrowing, let button = item.button, let window = button.window else { return }
         if gapConstraint == nil {
             let constraints = window.contentView?.constraintsAffectingLayout(for: .horizontal) ?? []
@@ -498,7 +520,7 @@ private final class SeparatorItem {
         guard let gapConstraint else { return }
         gapConstraint.isActive = false
         var size = window.frame.size
-        size.width = 1
+        size.width = targetWidth
         window.setContentSize(size)
     }
 
@@ -507,11 +529,11 @@ private final class SeparatorItem {
         gapConstraint.isActive = true
     }
 
-    /// The system may restore the window to 16 pt when it re-lays out the menu bar: narrow it again in `.zero`.
-    /// If the system reverts it more than 10 times within 1 second, give up narrowing (keep 16 pt) to avoid fighting it.
+    /// The system may restore the window's +16 pt gap when it re-lays out the menu bar: narrow it again in `.zero` or `.line`.
+    /// If the system reverts it more than 10 times within 1 second, give up narrowing to avoid fighting it.
     private func windowDidResize() {
-        guard mode == .zero, !gaveUpNarrowing,
-              let width = item.button?.window?.frame.width, width > 1 else { return }
+        guard let target = targetNarrowWidth, !gaveUpNarrowing,
+              let width = item.button?.window?.frame.width, width > target + 0.5 else { return }
         let now = ContinuousClock.now
         reapplyTimes = reapplyTimes.filter { now - $0 < .seconds(1) } + [now]
         if reapplyTimes.count > 10 {
@@ -521,8 +543,8 @@ private final class SeparatorItem {
         }
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.mode == .zero else { return }
-                self.narrow()
+                guard let self, let currentTarget = self.targetNarrowWidth else { return }
+                self.narrow(to: currentTarget)
             }
         }
     }

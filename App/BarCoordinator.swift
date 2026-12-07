@@ -44,6 +44,7 @@ final class BarCoordinator {
     @ObservationIgnored var onPresenceChanged: ((Bool) -> Void)?
 
     @ObservationIgnored private var stableLayout: BarLayout = [:]
+    @ObservationIgnored private var useCompactEditorSeparators = false
     @ObservationIgnored private var consideredNewIDs: Set<CGWindowID> = []
     @ObservationIgnored private var wedgedAttempts: [CGWindowID: Int] = [:]
     @ObservationIgnored private var commandDragDetector = CommandDragDetector()
@@ -222,6 +223,7 @@ final class BarCoordinator {
         }
 
         guard state.isEditingLayout else { return }
+        useCompactEditorSeparators = false
         state.endEditing(restoring: target)
         snapshotter.clear()
         AppIconCache.shared.clear()
@@ -288,6 +290,7 @@ final class BarCoordinator {
         await settleAndRefresh()
         guard isEditorSessionRequested, editorGeneration == generation else { return }
         updateDisplayLayout()
+        await compactEditorSeparatorsIfCrowded(generation: generation)
         await refreshSnapshotsIfPermitted()
         startEditorRefreshLoop(generation: generation)
     }
@@ -316,6 +319,7 @@ final class BarCoordinator {
                 if retrying { self.isEditorRetrying = false }
                 guard self.isEditorSessionRequested, self.editorGeneration == generation else { break }
                 self.updateDisplayLayout()
+                await self.compactEditorSeparatorsIfCrowded(generation: generation)
                 await self.refreshSnapshotsIfPermitted(force: false)
             }
         }
@@ -764,7 +768,12 @@ final class BarCoordinator {
         } else {
             unsafe = []
         }
-        host.applyExpansion(state.expansion, unsafeSeparators: unsafe, controlIDs: controls)
+        host.applyExpansion(
+            state.expansion,
+            unsafeSeparators: unsafe,
+            controlIDs: controls,
+            compactEditorSeparators: useCompactEditorSeparators
+        )
     }
 
     private func settleAndRefresh(forceOwnershipRead: Bool = false) async {
@@ -786,7 +795,24 @@ final class BarCoordinator {
         guard let display = scanner.activeDisplay, let controls = currentControls() else { return }
         if LayoutPlanner.isReliableSnapshot(items: scanner.items, controls: controls, displayBounds: display.frame) {
             stableLayout = SectionPartitioner.partition(scanner.items, controls: controls)
+            useCompactEditorSeparators = LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+                stableLayout: stableLayout, items: scanner.items, controls: controls, display: display
+            )
         }
+    }
+
+    /// One-way fallback during an active Layout editing session: if dynamic menu bar content (such as a lyrics item)
+    /// widens so `.line` separators begin squeezing Hidden/Always Hidden icons or separators off screen, switch to
+    /// 1 pt `.zero` separators immediately without oscillating back.
+    private func compactEditorSeparatorsIfCrowded(generation: Int) async {
+        guard isEditorSessionRequested, editorGeneration == generation,
+              state.isEditingLayout, !useCompactEditorSeparators,
+              obscuredCount > 0 || !areControlsOnScreenInEditor() else { return }
+        useCompactEditorSeparators = true
+        host.applyExpansion(.expandedAll, compactEditorSeparators: true)
+        await settleAndRefresh()
+        guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout else { return }
+        updateDisplayLayout()
     }
 
     private func areControlsOnScreenInEditor() -> Bool {
@@ -819,19 +845,18 @@ final class BarCoordinator {
         }
 
         let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
-        if let controls = currentControls() {
+        let controls = currentControls()
+        let controlSet = controls?.all ?? []
+        let liveIDs = Set(scanner.items.map(\.windowID))
+        let missingUnownedIDs = Set(
+            stableLayout.values.joined()
+                .filter { $0.pid == nil && !controlSet.contains($0.windowID) && !liveIDs.contains($0.windowID) }
+                .map(\.windowID)
+        )
+        let aliveUnowned = Set(WindowListParser.windows(withIDs: missingUnownedIDs).map(\.windowID))
+
+        if let controls {
             let live = SectionPartitioner.partition(scanner.items, controls: controls)
-            let liveIDs = Set(scanner.items.map(\.windowID))
-            let missingUnownedIDs = Set(
-                stableLayout.values.joined()
-                    .filter { $0.pid == nil && !controls.all.contains($0.windowID) && !liveIDs.contains($0.windowID) }
-                    .map(\.windowID)
-            )
-            let aliveUnowned = Set(
-                WindowListParser.windows(withIDs: missingUnownedIDs)
-                    .filter { $0.frame.width > 0 }
-                    .map(\.windowID)
-            )
             displayLayout = LayoutPlanner.reconcile(
                 live: live, previous: stableLayout, items: scanner.items,
                 controls: controls, displayBounds: display.frame,
@@ -849,7 +874,8 @@ final class BarCoordinator {
             for section in BarSection.allCases {
                 fallback[section] = stableLayout[section, default: []].compactMap { prev in
                     if let liveItem = liveByID[prev.windowID] { return liveItem }
-                    guard let pid = prev.pid, runningPIDs.contains(pid) else { return nil }
+                    let isAlive = prev.pid.map { runningPIDs.contains($0) } ?? aliveUnowned.contains(prev.windowID)
+                    guard isAlive else { return nil }
                     var retained = prev
                     retained.isOnScreen = false
                     return retained
@@ -929,7 +955,7 @@ final class BarCoordinator {
                       in: displayLayout, controls: activeControls
                   ) else {
                 if needCollapse, next.generation == editorGeneration, state.isEditingLayout {
-                    host.applyExpansion(.expandedAll)
+                    host.applyExpansion(.expandedAll, compactEditorSeparators: useCompactEditorSeparators)
                     await settleAndRefresh()
                     updateDisplayLayout()
                 }
@@ -993,6 +1019,9 @@ final class BarCoordinator {
                LayoutPlanner.isReliableSnapshot(items: scanner.items, controls: freshControls, displayBounds: freshDisplay.frame) {
                 let freshLayout = SectionPartitioner.partition(scanner.items, controls: freshControls)
                 stableLayout = freshLayout
+                useCompactEditorSeparators = LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+                    stableLayout: freshLayout, items: scanner.items, controls: freshControls, display: freshDisplay
+                )
                 if dropSucceeded,
                    let movedItem = freshLayout[next.section, default: []].first(where: { $0.windowID == next.item.windowID }) {
                     store.recordExplicit(movedItem, in: next.section, among: scanner.items, layout: freshLayout)
@@ -1000,13 +1029,14 @@ final class BarCoordinator {
             }
 
             if next.generation == editorGeneration, state.isEditingLayout {
-                host.applyExpansion(.expandedAll)
+                host.applyExpansion(.expandedAll, compactEditorSeparators: useCompactEditorSeparators)
                 await settleAndRefresh()
                 guard next.generation == editorGeneration, state.isEditingLayout else {
                     applyCurrentExpansion()
                     break
                 }
                 updateDisplayLayout()
+                await compactEditorSeparatorsIfCrowded(generation: next.generation)
                 await refreshSnapshotsIfPermitted()
             } else {
                 applyCurrentExpansion()
@@ -1026,7 +1056,12 @@ final class BarCoordinator {
             return false
         case .pushedOffScreenLeft(let unsafe):
             Log.bar.notice("FlexBar icon pushed off screen left; narrowing unsafe separator(s)")
-            host.applyExpansion(state.expansion, unsafeSeparators: unsafe, controlIDs: controls)
+            host.applyExpansion(
+            state.expansion,
+            unsafeSeparators: unsafe,
+            controlIDs: controls,
+            compactEditorSeparators: useCompactEditorSeparators
+        )
             await settleAndRefresh()
             return true
         case .obscuredBehindNotch:

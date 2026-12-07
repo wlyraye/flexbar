@@ -123,6 +123,84 @@ import Testing
         #expect(offscreen.isEmpty)
     }
 
+    @Test func compactEditorSeparatorsTriggerWhenLineDividersWouldCrowdHiddenOrAlwaysHidden() {
+        let notched = DisplayGeometry(
+            id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            menuBarHeight: 33, notchRightX: 848
+        )
+        let hiddenIcon = BarItem(windowID: 1, frame: CGRect(x: -579, y: 0, width: 38, height: 33), isOnScreen: false)
+        let alwaysHiddenIcon = BarItem(windowID: 2, frame: CGRect(x: -667, y: 0, width: 38, height: 33), isOnScreen: false)
+
+        // Case 1: Only 44 pt usable space left of FlexBarIcon (`904 - (848 + 12) = 44 pt`), with one 38 pt Hidden icon.
+        // Two 8 pt `.line` dividers (`38 + 16 = 54 > 44`) would push the Hidden icon behind the notch -> compact!
+        let tightIcon = BarItem(windowID: 100, frame: CGRect(x: 904, y: 0, width: 38, height: 33), isOnScreen: true)
+        #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+            stableLayout: [.alwaysHidden: [], .hidden: [hiddenIcon], .visible: []],
+            items: [hiddenIcon, tightIcon], controls: controls, display: notched
+        ))
+
+        // Case 2: Spacious bar (`1051 - 860 = 191 pt` usable) easily fits both items + 16 pt of `.line` dividers.
+        let roomyIcon = BarItem(windowID: 100, frame: CGRect(x: 1051, y: 0, width: 38, height: 33), isOnScreen: true)
+        #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+            stableLayout: [.alwaysHidden: [alwaysHiddenIcon], .hidden: [hiddenIcon], .visible: []],
+            items: [alwaysHiddenIcon, hiddenIcon, roomyIcon], controls: controls, display: notched
+        ) == false)
+
+        // Case 3: No Hidden or Always Hidden icons -> never needs compact mode even when tight.
+        #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+            stableLayout: [.alwaysHidden: [], .hidden: [], .visible: []],
+            items: [tightIcon], controls: controls, display: notched
+        ) == false)
+
+        // Case 4: Non-notched display uses conservative app-menu margin (`320 pt`).
+        let external = DisplayGeometry(id: 2, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), menuBarHeight: 30)
+        let tightExternalIcon = BarItem(windowID: 100, frame: CGRect(x: 370, y: 0, width: 38, height: 30), isOnScreen: true)
+        #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+            stableLayout: [.alwaysHidden: [], .hidden: [hiddenIcon], .visible: []],
+            items: [hiddenIcon, tightExternalIcon], controls: controls, display: external
+        ))
+    }
+
+    @Test func reconcileRetainsSqueezedZeroWidthAndOmittedHiddenItemsWithOriginalSize() {
+        let hiddenOwned = BarItem(windowID: 10, frame: CGRect(x: -579, y: 0, width: 38, height: 33),
+                                  isOnScreen: false, bundleID: "com.hidden.owned", pid: 701, identityKey: "idx:0")
+        let hiddenUnowned = BarItem(windowID: 11, frame: CGRect(x: -541, y: 0, width: 34, height: 33),
+                                    isOnScreen: false, bundleID: nil, pid: nil)
+        let visibleItem = BarItem(windowID: 12, frame: CGRect(x: 920, y: 0, width: 320, height: 33),
+                                  isOnScreen: true, bundleID: "com.lyrics", pid: 702, identityKey: "id:lyrics")
+
+        let previous: BarLayout = [
+            .alwaysHidden: [],
+            .hidden: [hiddenOwned, hiddenUnowned],
+            .visible: [visibleItem],
+        ]
+
+        // In `.expandedAll`, separator pushes both Hidden items off screen:
+        // - `hiddenOwned` collapses to 0-width behind the notch left of `ah`;
+        // - `hiddenUnowned` (pid == nil) is omitted from `live` while still alive in `aliveUnownedWindowIDs`.
+        let hiddenOwnedZero = BarItem(windowID: 10, frame: CGRect(x: 820, y: 0, width: 0, height: 33),
+                                      isOnScreen: false, bundleID: "com.hidden.owned", pid: 701, identityKey: "idx:0")
+        let ahExpanded = BarItem(windowID: 102, frame: CGRect(x: 830, y: 0, width: 8, height: 33), isOnScreen: false)
+        let hExpanded = BarItem(windowID: 101, frame: CGRect(x: 874, y: 0, width: 8, height: 33), isOnScreen: true)
+        let iconExpanded = BarItem(windowID: 100, frame: CGRect(x: 882, y: 0, width: 38, height: 33), isOnScreen: true)
+        let liveItems = [hiddenOwnedZero, ahExpanded, hExpanded, iconExpanded, visibleItem]
+        let live = SectionPartitioner.partition(liveItems, controls: controls)
+
+        let reconciled = LayoutPlanner.reconcile(
+            live: live,
+            previous: previous,
+            items: liveItems,
+            controls: controls,
+            displayBounds: display,
+            runningPIDs: [701, 702],
+            aliveUnownedWindowIDs: [11]
+        )
+
+        #expect(reconciled[.hidden]?.map(\.windowID) == [10, 11])
+        #expect(reconciled[.hidden]?.first?.frame.size == CGSize(width: 38, height: 33))
+        #expect(reconciled[.alwaysHidden]?.isEmpty == true)
+    }
+
     @Test func insertionIndexAndDropResolutionClampBeforeImmovables() {
         #expect(LayoutPlanner.insertionIndex(dropX: 50, tileMidXs: [20, 60, 100]) == 1)
         #expect(LayoutPlanner.insertionIndex(dropX: 90, tileMidXs: [20, 60, 100], draggedIndex: 0) == 1)

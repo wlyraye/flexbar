@@ -53,6 +53,34 @@ public enum LayoutPlanner {
         return ids
     }
 
+    /// Returns `true` when displaying visible `.line` separators in `.expandedAll` would crowd Hidden or Always Hidden
+    /// icons past the usable left edge (notch keep-out margin on notched displays, or app-menu margin on non-notched
+    /// displays), so the Layout editor should switch both separators to 1 pt `.zero` width instead.
+    public static func shouldUseCompactSeparatorsInEditor(
+        stableLayout: BarLayout,
+        items: [BarItem],
+        controls: BarControlIDs,
+        display: DisplayGeometry,
+        lineWidth: CGFloat = 8,
+        notchKeepOutMargin: CGFloat = 12,
+        nonNotchedMenuMargin: CGFloat = 320
+    ) -> Bool {
+        guard let icon = items.first(where: { $0.windowID == controls.icon }) else { return false }
+        let hiddenWidth = stableLayout[.hidden, default: []].reduce(CGFloat(0)) { $0 + max($1.frame.width, 0) }
+        let alwaysHiddenWidth = stableLayout[.alwaysHidden, default: []].reduce(CGFloat(0)) { $0 + max($1.frame.width, 0) }
+        let totalItemsWidth = hiddenWidth + alwaysHiddenWidth
+        guard totalItemsWidth > 0 else { return false }
+
+        let leftUsableEdge: CGFloat
+        if let notchRightX = display.notchRightX {
+            leftUsableEdge = notchRightX + notchKeepOutMargin
+        } else {
+            leftUsableEdge = display.frame.minX + nonNotchedMenuMargin
+        }
+        let availableWidth = icon.frame.minX - leftUsableEdge
+        return totalItemsWidth + lineWidth * 2 > availableWidth
+    }
+
     /// Reconciles live editing layout with the last reliable collapsed snapshot so items squeezed behind the notch,
     /// pushed past the screen's left edge, clamped onto a separator, or omitted from live layout during `.expandedAll`
     /// stay in their true sections (e.g. Always Hidden) while still reflecting live on-screen reorders and app quits.
@@ -84,6 +112,7 @@ public enum LayoutPlanner {
 
         var previousSection: [CGWindowID: BarSection] = [:]
         var previousRank: [CGWindowID: Int] = [:]
+        var previousItemByID: [CGWindowID: BarItem] = [:]
         var identityCounts: [ItemIdentity: Int] = [:]
         for section in BarSection.allCases {
             for item in previous[section, default: []] {
@@ -96,6 +125,7 @@ public enum LayoutPlanner {
             for (idx, item) in previous[section, default: []].enumerated() {
                 previousSection[item.windowID] = section
                 previousRank[item.windowID] = idx
+                previousItemByID[item.windowID] = item
                 if let id = item.identity, identityCounts[id] == 1 {
                     previousIdentitySection[id] = section
                     previousIdentityRank[id] = idx
@@ -128,7 +158,13 @@ public enum LayoutPlanner {
                 } else {
                     targetSection = section
                 }
-                result[targetSection, default: []].append(item)
+                var reconciledItem = item
+                if offscreen, reconciledItem.frame.width <= 0, let prevItem = previousItemByID[wid], prevItem.frame.width > 0 {
+                    reconciledItem = reconciledItem.with(
+                        frame: CGRect(origin: reconciledItem.frame.origin, size: prevItem.frame.size)
+                    )
+                }
+                result[targetSection, default: []].append(reconciledItem)
             }
         }
 
