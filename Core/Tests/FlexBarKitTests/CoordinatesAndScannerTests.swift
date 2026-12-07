@@ -225,6 +225,70 @@ import Testing
         #expect(hiddenResult?.windows.map(\.windowID) == [12, 15])
     }
 
+    @Test func crowdedExpandedBarKeepsClampedAndMenuHiddenAlwaysHiddenItems() {
+        let display = DisplayGeometry(
+            id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            menuBarHeight: 33, notchRightX: 848
+        )
+        // Crowded `.expandedAll` bar:
+        // - `clash` (47047) and `bob` (9968) are clamped together off-screen behind the notch at identical X (760)
+        //   and even overlap `ah` (42920) when `ah` is also pushed behind the notch.
+        // - `item40` (40) sits right of `notchRightX` (`x = 852`) yet macOS marks `isOnScreen = false` because the
+        //   notch keep-out margin or wrapped app menus hide it, while still left of `FlexBarIcon` (`x = 997`).
+        let clash = RawBarWindow(windowID: 47047, frame: CGRect(x: 760, y: 0, width: 32, height: 33),
+                                 isOnScreen: false, isVerifiedOnActiveSpace: true)
+        let bob = RawBarWindow(windowID: 9968, frame: CGRect(x: 760, y: 0, width: 38, height: 33),
+                               isOnScreen: false, isVerifiedOnActiveSpace: true)
+        let ah = RawBarWindow(windowID: 42920, frame: CGRect(x: 760, y: 0, width: 24, height: 33),
+                              title: BarControlNames.alwaysHiddenSeparator, isOnScreen: false,
+                              isVerifiedOnActiveSpace: true)
+        let item40 = RawBarWindow(windowID: 40, frame: CGRect(x: 852, y: 0, width: 34, height: 33),
+                                  isOnScreen: false) // even without CGS verification, left of icon must stay
+        let hiddenApp = RawBarWindow(windowID: 45860, frame: CGRect(x: 935, y: 0, width: 38, height: 33),
+                                     isOnScreen: true, isVerifiedOnActiveSpace: true)
+        let h = RawBarWindow(windowID: 42919, frame: CGRect(x: 973, y: 0, width: 24, height: 33),
+                             title: BarControlNames.hiddenSeparator, isOnScreen: true,
+                             isVerifiedOnActiveSpace: true)
+        let icon = RawBarWindow(windowID: 42917, frame: CGRect(x: 997, y: 0, width: 38, height: 33),
+                                title: BarControlNames.icon, isOnScreen: true,
+                                isVerifiedOnActiveSpace: true)
+        let lyrics = RawBarWindow(windowID: 43071, frame: CGRect(x: 1035, y: 0, width: 340, height: 33),
+                                  isOnScreen: true, isVerifiedOnActiveSpace: true)
+        let clock = RawBarWindow(windowID: 36, frame: CGRect(x: 1375, y: 0, width: 137, height: 33),
+                                 isOnScreen: true, isVerifiedOnActiveSpace: true)
+
+        let controls = BarControlFrames(icon: icon.frame, hidden: h.frame, alwaysHidden: ah.frame)
+        let result = WindowListParser.resolveActiveDisplay(
+            windows: [clash, bob, ah, item40, hiddenApp, h, icon, lyrics, clock],
+            displays: [display], mainDisplayID: 1, controls: controls
+        )
+        let resolvedIDs = Set(result?.windows.map(\.windowID) ?? [])
+        #expect(resolvedIDs.isSuperset(of: [47047, 9968, 42920, 40, 45860, 42919, 42917, 43071, 36]))
+    }
+
+    @Test func leftHandPeerDisplayDoesNotSwallowPushedOutOffscreenWindows() {
+        let leftPeer = DisplayGeometry(id: 2, frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), menuBarHeight: 30)
+        let active = DisplayGeometry(id: 1, frame: CGRect(x: 0, y: 0, width: 1728, height: 1117), menuBarHeight: 30)
+        // Pushed-out Always Hidden window on `active` has negative X (`-620`, inside `leftPeer.frame`) and `isOnScreen == false`.
+        let pushedAlwaysHidden = RawBarWindow(windowID: 77, frame: CGRect(x: -620, y: 0, width: 34, height: 30), isOnScreen: false)
+        let ah = RawBarWindow(windowID: 10, frame: CGRect(x: -580, y: 0, width: 16, height: 30),
+                              title: BarControlNames.alwaysHiddenSeparator, isOnScreen: false)
+        let h = RawBarWindow(windowID: 11, frame: CGRect(x: -500, y: 0, width: 1800, height: 30),
+                             title: BarControlNames.hiddenSeparator, isOnScreen: false)
+        let icon = RawBarWindow(windowID: 12, frame: CGRect(x: 1300, y: 0, width: 30, height: 30),
+                                title: BarControlNames.icon, isOnScreen: true)
+        let repIcon = RawBarWindow(windowID: 112, frame: CGRect(x: 1300 - 1728, y: 0, width: 30, height: 30),
+                                   title: "", isOnScreen: true)
+        let controls = BarControlFrames(icon: icon.frame, hidden: h.frame, alwaysHidden: ah.frame)
+
+        let result = WindowListParser.resolveActiveDisplay(
+            windows: [pushedAlwaysHidden, ah, h, icon, repIcon],
+            displays: [active, leftPeer], mainDisplayID: 1, controls: controls
+        )
+        #expect(result?.display.id == 1)
+        #expect(result?.windows.contains(where: { $0.windowID == 77 }) == true)
+    }
+
     @Test func matchesStationaryWindowsToAXExtrasOneToOne() {
         let winA = RawBarWindow(windowID: 10, frame: CGRect(x: 1000, y: 0, width: 30, height: 30))
         let winB = RawBarWindow(windowID: 11, frame: CGRect(x: 1030, y: 0, width: 30, height: 30))

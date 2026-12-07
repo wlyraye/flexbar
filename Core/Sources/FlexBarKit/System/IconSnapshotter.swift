@@ -328,15 +328,20 @@ public final class IconSnapshotter {
             return
         }
         let visibleTargets = items.filter { $0.isOnScreen && $0.frame.width > 0 && $0.frame.height > 0 }
-        guard !visibleTargets.isEmpty else { return }
+        let offscreenUncached = items.filter {
+            !$0.isOnScreen && $0.frame.width > 0 && $0.frame.height > 0 && snapshot(for: $0) == nil
+        }
+        guard !visibleTargets.isEmpty || !offscreenUncached.isEmpty else { return }
 
         let scale = NSScreen.screens.first { $0.displayID == displayID }?.backingScaleFactor
             ?? NSScreen.main?.backingScaleFactor ?? 2.0
 
         var stored = 0
         defer {
-            if stored > 0, generation == captureGeneration {
+            if (stored > 0 || !visibleTargets.isEmpty), generation == captureGeneration {
                 lastFullCapture = ContinuousClock.now
+            }
+            if stored > 0, generation == captureGeneration {
                 persistCache()
             }
         }
@@ -346,9 +351,12 @@ public final class IconSnapshotter {
             guard generation == captureGeneration else { return }
             let scWindows = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
             let bounds = CGDisplayBounds(displayID)
+            var remainingPerWindow = offscreenUncached
 
-            // Fast path: capture one transparent strip covering all targets and crop each icon.
-            if let display = content.displays.first(where: { $0.displayID == displayID }),
+            // Fast path: capture one transparent strip covering all on-screen targets and crop each icon.
+            var capturedStrip = false
+            if !visibleTargets.isEmpty,
+               let display = content.displays.first(where: { $0.displayID == displayID }),
                let rect = Self.stripRect(covering: visibleTargets.map(\.frame), displayBounds: bounds) {
                 let included = visibleTargets.compactMap { scWindows[$0.windowID] }
                 if !included.isEmpty {
@@ -376,12 +384,16 @@ public final class IconSnapshotter {
                             stored += 1
                         }
                     }
-                    return
+                    capturedStrip = true
                 }
             }
+            if !capturedStrip {
+                remainingPerWindow = visibleTargets + offscreenUncached
+            }
 
-            // Fallback: capture individual windows if strip capture could not form a filter.
-            for item in visibleTargets {
+            // Per-window capture: fallback when strip capture couldn't form a filter, plus best-effort backing-buffer
+            // capture for squeezed-out off-screen items that don't yet have a cached preview.
+            for item in remainingPerWindow {
                 guard generation == captureGeneration else { return }
                 guard let scWin = scWindows[item.windowID] else { continue }
                 let config = SCStreamConfiguration()

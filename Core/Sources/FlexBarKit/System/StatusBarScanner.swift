@@ -43,14 +43,19 @@ enum ActiveSpaceFilter {
         guard !activeSpaces.isEmpty else { return windows }
 
         let conn = flexBarScannerCGSMainConnectionID()
-        return windows.filter { win in
+        return windows.compactMap { win in
             let ids = [NSNumber(value: win.windowID)] as CFArray
             guard let spaces = flexBarScannerCGSCopySpacesForWindows(conn, allSpacesMask, ids) as? [NSNumber],
                   !spaces.isEmpty else {
                 // Fail open if WindowServer reports no Space list; geometric deduplication still protects the scan.
-                return true
+                return win
             }
-            return spaces.contains { activeSpaces.contains($0.uint64Value) }
+            guard spaces.contains(where: { activeSpaces.contains($0.uint64Value) }) else {
+                return nil
+            }
+            var verified = win
+            verified.isVerifiedOnActiveSpace = true
+            return verified
         }
     }
 }
@@ -61,12 +66,16 @@ public struct RawBarWindow: Equatable, Hashable, Sendable {
     public var frame: CGRect
     public var title: String
     public var isOnScreen: Bool
+    /// `true` when WindowServer (`CGSCopySpacesForWindows`) confirmed this window belongs to an active Space.
+    public var isVerifiedOnActiveSpace: Bool
 
-    public init(windowID: CGWindowID, frame: CGRect, title: String = "", isOnScreen: Bool = true) {
+    public init(windowID: CGWindowID, frame: CGRect, title: String = "", isOnScreen: Bool = true,
+                isVerifiedOnActiveSpace: Bool = false) {
         self.windowID = windowID
         self.frame = frame
         self.title = title
         self.isOnScreen = isOnScreen
+        self.isVerifiedOnActiveSpace = isVerifiedOnActiveSpace
     }
 }
 
@@ -247,6 +256,9 @@ public enum WindowListParser {
                 if propagated.real.contains(win.windowID) { return true }
                 if propagated.replica.contains(win.windowID) { return false }
                 if win.frame.width >= 1 { unresolved += 1 }
+                // Only on-screen windows inside a peer display can be peer menu bar items; pushed-out negative-X
+                // windows from the active bar have `isOnScreen == false` even if a second monitor sits to the left.
+                guard win.isOnScreen else { return true }
                 let center = CGPoint(x: win.frame.midX, y: win.frame.midY)
                 return !peers.contains { $0.frame.contains(center) }
             }
@@ -272,9 +284,11 @@ public enum WindowListParser {
         return DisplayScanResult(display: active, windows: sorted, replicaIcons: replicaIcons, unresolvedCount: unresolved)
     }
 
-    /// Defense-in-depth: real menu bar status items on one active Space occupy disjoint horizontal slots.
-    /// When two non-zero-width windows overlap by at least 50% of the narrower width (e.g. inactive-Space Replicant
-    /// twins), keep the active/authoritative window and drop the duplicate.
+    /// Defense-in-depth: on-screen menu bar status items on one active Space occupy disjoint horizontal slots.
+    /// When an unverified `isOnScreen == false` window overlaps an `isOnScreen == true` window by at least 50% of the
+    /// narrower width (e.g. an inactive-Space Replicant twin when WindowServer space lists are unavailable), keep the
+    /// live on-screen window and drop the ghost. Never drop off-screen windows against other off-screen windows or
+    /// drop windows verified by WindowServer on the active Space, since macOS clamps squeezed-out items together.
     private static func deduplicateOverlappingSlots(_ windows: [RawBarWindow],
                                                     knownControls: Set<CGWindowID>) -> [RawBarWindow] {
         guard windows.count > 1 else { return windows }
@@ -295,21 +309,28 @@ public enum WindowListParser {
             }
 
         for candidate in prioritized {
-            let overlapsKept = kept.contains { existing in
+            if knownControls.contains(candidate.windowID) || candidate.isVerifiedOnActiveSpace {
+                kept.append(candidate)
+                continue
+            }
+            let overlapsLiveKept = !candidate.isOnScreen && kept.contains { existing in
+                guard existing.isOnScreen else { return false }
                 let overlap = min(candidate.frame.maxX, existing.frame.maxX) - max(candidate.frame.minX, existing.frame.minX)
                 let minWidth = min(candidate.frame.width, existing.frame.width)
                 return minWidth > 0 && overlap >= minWidth * 0.5
             }
-            if !overlapsKept {
+            if !overlapsLiveKept {
                 kept.append(candidate)
             }
         }
         return kept + zeroWidth
     }
 
-    /// Defense-in-depth: when the active menu bar is visibly on screen, real non-control status items in the live
-    /// visible region (right of the notch, or right of an on-screen `FlexBarIcon`) are physically on screen.
-    /// Non-control `isOnScreen == false` windows in that visible zone are inactive-Space ghosts and must be dropped.
+    /// Defense-in-depth fallback when WindowServer Space membership wasn't verified: when `FlexBarIcon` is visibly on
+    /// screen, unverified `isOnScreen == false` windows sitting strictly in the Visible section (right of `FlexBarIcon`
+    /// and right of the notch) are shifted inactive-Space ghosts and must be dropped. Windows to the left of
+    /// `FlexBarIcon` (Hidden / Always Hidden) or verified on the active Space are never dropped, because macOS marks
+    /// real items `isOnScreen = false` whenever they collide with the notch keep-out margin or app menus.
     private static func dropOffscreenReplicantsOnLiveBar(_ windows: [RawBarWindow],
                                                          active: DisplayGeometry,
                                                          iconWindow: RawBarWindow?,
@@ -318,16 +339,19 @@ public enum WindowListParser {
         let liveRightFloor: CGFloat?
         if let iconWindow, iconWindow.isOnScreen {
             if let notchRightX = active.notchRightX {
-                liveRightFloor = min(notchRightX, iconWindow.frame.minX)
+                liveRightFloor = max(notchRightX, iconWindow.frame.maxX)
             } else {
-                liveRightFloor = iconWindow.frame.minX
+                liveRightFloor = iconWindow.frame.maxX
             }
         } else {
-            liveRightFloor = active.notchRightX
+            liveRightFloor = nil
         }
         guard let floor = liveRightFloor else { return windows }
         return windows.filter { win in
-            if knownControls.contains(win.windowID) || win.isOnScreen || win.frame.width <= 0 {
+            if knownControls.contains(win.windowID)
+                || win.isVerifiedOnActiveSpace
+                || win.isOnScreen
+                || win.frame.width <= 0 {
                 return true
             }
             let inLiveVisibleZone = win.frame.minX >= floor - 1 && win.frame.maxX <= active.frame.maxX + 1

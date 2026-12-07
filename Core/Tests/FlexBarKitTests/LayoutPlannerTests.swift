@@ -43,6 +43,86 @@ import Testing
         #expect(reconciled[.alwaysHidden]?.isEmpty == true)
     }
 
+    @Test func reconcileRetainsSqueezedClampedAndOmittedAlwaysHiddenItemsWhileDroppingQuitApps() {
+        // Collapsed ground-truth snapshot had 3 Always Hidden items (`clash`, `bob`, `quitApp`), 1 Hidden, 1 Visible.
+        let clash = BarItem(windowID: 1, frame: CGRect(x: -699, y: 0, width: 32, height: 33),
+                            isOnScreen: false, bundleID: "io.clash", pid: 501, identityKey: "idx:0")
+        let bob = BarItem(windowID: 2, frame: CGRect(x: -667, y: 0, width: 38, height: 33),
+                          isOnScreen: false, bundleID: "com.bob", pid: 502, identityKey: "idx:0")
+        let quitApp = BarItem(windowID: 3, frame: CGRect(x: -629, y: 0, width: 34, height: 33),
+                              isOnScreen: false, bundleID: "com.quit", pid: 503, identityKey: "idx:0")
+        let hiddenItem = BarItem(windowID: 4, frame: CGRect(x: -579, y: 0, width: 38, height: 33),
+                                 isOnScreen: false, bundleID: "com.hidden", pid: 504, identityKey: "idx:0")
+        let visibleItem = BarItem(windowID: 5, frame: CGRect(x: 1100, y: 0, width: 220, height: 33),
+                                  isOnScreen: true, bundleID: "com.lyrics", pid: 505, identityKey: "id:lyrics")
+
+        let previous: BarLayout = [
+            .alwaysHidden: [clash, bob, quitApp],
+            .hidden: [hiddenItem],
+            .visible: [visibleItem],
+        ]
+
+        // In crowded `.expandedAll` (both separators narrow 24 pt):
+        // - `clash` was omitted completely from `live` by overflow;
+        // - `bob` was pushed past `display.minX` (`x = -20`, `isOnScreen = false`) AND clamped onto `ah` (`x = -20`)
+        //   so `SectionPartitioner.partition` placed `bob` into `live[.hidden]`;
+        // - `quitApp` exited (`pid = 503` not in `runningPIDs`);
+        // - `hiddenItem` and `visibleItem` fit on screen.
+        let ahExpanded = BarItem(windowID: 102, frame: CGRect(x: -20, y: 0, width: 24, height: 33), isOnScreen: false)
+        let bobSqueezed = BarItem(windowID: 2, frame: CGRect(x: -20, y: 0, width: 38, height: 33),
+                                  isOnScreen: false, bundleID: "com.bob", pid: 502, identityKey: "idx:0")
+        let hiddenLive = hiddenItem.with(frame: CGRect(x: 900, y: 0, width: 38, height: 33))
+        var hiddenOnScreen = hiddenLive
+        hiddenOnScreen.isOnScreen = true
+        let hExpanded = BarItem(windowID: 101, frame: CGRect(x: 938, y: 0, width: 24, height: 33), isOnScreen: true)
+        let iconExpanded = BarItem(windowID: 100, frame: CGRect(x: 962, y: 0, width: 38, height: 33), isOnScreen: true)
+
+        let liveItems = [ahExpanded, bobSqueezed, hiddenOnScreen, hExpanded, iconExpanded, visibleItem]
+        let live = SectionPartitioner.partition(liveItems, controls: controls)
+        #expect(live[.hidden]?.map(\.windowID) == [2, 4])
+
+        let reconciled = LayoutPlanner.reconcile(
+            live: live,
+            previous: previous,
+            items: liveItems,
+            controls: controls,
+            displayBounds: display,
+            runningPIDs: [501, 502, 504, 505]
+        )
+
+        // Both running Always Hidden apps (`clash` and `bob`) stay in Always Hidden in original order; `quitApp` is dropped.
+        #expect(reconciled[.alwaysHidden]?.map(\.windowID) == [1, 2])
+        #expect(reconciled[.hidden]?.map(\.windowID) == [4])
+        #expect(reconciled[.visible]?.map(\.windowID) == [5])
+
+        // Both squeezed Always Hidden items are flagged off-screen in `.expandedAll` so dropping either triggers collapse.
+        let offscreenIDs = LayoutPlanner.offscreenEditorItemIDs(
+            in: reconciled, items: liveItems, controls: controls, displayBounds: display
+        )
+        #expect(offscreenIDs == [1, 2])
+
+        // Dragging a retained/squeezed Always Hidden item out to Visible or Hidden resolves a valid move target.
+        let retainedClash = reconciled[.alwaysHidden]![0]
+        #expect(LayoutPlanner.resolveDrop(item: retainedClash, to: .visible, at: 0, in: reconciled, controls: controls) == .leftOf(5))
+        #expect(LayoutPlanner.resolveDrop(item: retainedClash, to: .hidden, at: 1, in: reconciled, controls: controls) == .leftOf(101))
+    }
+
+    @Test func offscreenEditorItemIDsIgnoresIntentionallyPushedOutCollapsedItems() {
+        let pushedAlwaysHidden = BarItem(windowID: 1, frame: CGRect(x: -699, y: 0, width: 32, height: 33), isOnScreen: false)
+        let ahParked = BarItem(windowID: 102, frame: CGRect(x: -595, y: 0, width: 16, height: 33), isOnScreen: false)
+        let pushedHidden = BarItem(windowID: 2, frame: CGRect(x: -579, y: 0, width: 38, height: 33), isOnScreen: false)
+        let hPushOut = BarItem(windowID: 101, frame: CGRect(x: -541, y: 0, width: 1592, height: 33), isOnScreen: false)
+        let icon = BarItem(windowID: 100, frame: CGRect(x: 1051, y: 0, width: 38, height: 33), isOnScreen: true)
+        let collapsedItems = [pushedAlwaysHidden, ahParked, pushedHidden, hPushOut, icon]
+        let layout = SectionPartitioner.partition(collapsedItems, controls: controls)
+
+        #expect(LayoutPlanner.isReliableSnapshot(items: collapsedItems, controls: controls, displayBounds: display))
+        let offscreen = LayoutPlanner.offscreenEditorItemIDs(
+            in: layout, items: collapsedItems, controls: controls, displayBounds: display
+        )
+        #expect(offscreen.isEmpty)
+    }
+
     @Test func insertionIndexAndDropResolutionClampBeforeImmovables() {
         #expect(LayoutPlanner.insertionIndex(dropX: 50, tileMidXs: [20, 60, 100]) == 1)
         #expect(LayoutPlanner.insertionIndex(dropX: 90, tileMidXs: [20, 60, 100], draggedIndex: 0) == 1)

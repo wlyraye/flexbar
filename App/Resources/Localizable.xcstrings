@@ -284,7 +284,7 @@
         }
       }
     },
-    "%lld icons are off-screen (e.g. behind the notch) and have no preview, but can still be dragged." : {
+    "%lld icons don’t fit in the menu bar right now, but can still be dragged here." : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -292,13 +292,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld icon is off-screen (e.g. behind the notch) and has no preview, but can still be dragged."
+                  "value" : "%lld icon doesn’t fit in the menu bar right now, but can still be dragged here."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld icons are off-screen (e.g. behind the notch) and have no preview, but can still be dragged."
+                  "value" : "%lld icons don’t fit in the menu bar right now, but can still be dragged here."
                 }
               }
             }
@@ -307,7 +307,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld 个图标因菜单栏空间不足（如被刘海遮挡）无法显示截图，但仍可拖动。"
+            "value" : "%lld 个图标因菜单栏空间不足被挤出屏幕外，但仍可在此处拖动调整。"
           }
         }
       }

@@ -9,40 +9,114 @@ public enum LayoutPlanner {
         guard let ah = byID[controls.alwaysHiddenSeparator],
               let h = byID[controls.hiddenSeparator],
               byID[controls.icon] != nil else { return false }
-        return SectionPartitioner.isSeparatorReliable(ah, displayBounds: displayBounds)
-            && SectionPartitioner.isSeparatorReliable(h, displayBounds: displayBounds)
+        let hReliable = SectionPartitioner.isSeparatorReliable(h, displayBounds: displayBounds)
+        let ahReliable = (h.frame.width >= 1000 && ah.frame.minX < h.frame.minX)
+            || SectionPartitioner.isSeparatorReliable(ah, displayBounds: displayBounds)
+        return ahReliable && hReliable
     }
 
-    /// Reconciles live editing layout with the last reliable snapshot so items obscured under the notch don't falsely
-    /// jump into Always Hidden while still reflecting live on-screen reorders.
+    /// Whether either FlexBar separator is currently in screen-spanning push-out mode (`width >= 1000`).
+    public static func hasPushOutSeparator(items: [BarItem], controls: BarControlIDs?) -> Bool {
+        guard let controls else { return false }
+        return items.contains { item in
+            (item.windowID == controls.hiddenSeparator || item.windowID == controls.alwaysHiddenSeparator)
+                && item.frame.width >= 1000
+        }
+    }
+
+    /// Whether `item` is squeezed off screen in the Layout editor.
+    ///
+    /// While collapsed/expanded (`hasPushOutSeparator == true`), negative-X items are intentionally pushed out by
+    /// FlexBar's wide separator rather than crowded out of the bar. In `.expandedAll` (`hasPushOutSeparator == false`),
+    /// every `!item.isOnScreen` item—whether behind the notch, covered by app menus, or pushed past `displayBounds.minX`—is
+    /// off-screen due to insufficient menu bar space.
+    public static func isOffscreenInEditor(_ item: BarItem, hasPushOutSeparator: Bool, displayBounds: CGRect) -> Bool {
+        if hasPushOutSeparator {
+            return ControlGuard.isObscured(item, displayBounds: displayBounds)
+        }
+        return !item.isOnScreen
+    }
+
+    /// Returns the window IDs of all displayed non-control items that currently do not fit on screen in the editor.
+    public static func offscreenEditorItemIDs(in layout: BarLayout, items: [BarItem],
+                                              controls: BarControlIDs?, displayBounds: CGRect) -> Set<CGWindowID> {
+        let pushOut = hasPushOutSeparator(items: items, controls: controls)
+        let controlSet = controls?.all ?? []
+        var ids: Set<CGWindowID> = []
+        for section in BarSection.allCases {
+            for item in layout[section, default: []] where !controlSet.contains(item.windowID) {
+                if isOffscreenInEditor(item, hasPushOutSeparator: pushOut, displayBounds: displayBounds) {
+                    ids.insert(item.windowID)
+                }
+            }
+        }
+        return ids
+    }
+
+    /// Reconciles live editing layout with the last reliable collapsed snapshot so items squeezed behind the notch,
+    /// pushed past the screen's left edge, clamped onto a separator, or omitted from live layout during `.expandedAll`
+    /// stay in their true sections (e.g. Always Hidden) while still reflecting live on-screen reorders and app quits.
     public static func reconcile(live: BarLayout, previous: BarLayout, items: [BarItem],
-                                 controls: BarControlIDs, displayBounds: CGRect) -> BarLayout {
+                                 controls: BarControlIDs, displayBounds: CGRect,
+                                 runningPIDs: Set<pid_t>? = nil,
+                                 aliveUnownedWindowIDs: Set<CGWindowID> = []) -> BarLayout {
         guard !previous.isEmpty else { return live }
         let byID = Dictionary(items.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
-        let ahReliable = byID[controls.alwaysHiddenSeparator].map {
-            SectionPartitioner.isSeparatorReliable($0, displayBounds: displayBounds)
-        } ?? false
-        let hReliable = byID[controls.hiddenSeparator].map {
-            SectionPartitioner.isSeparatorReliable($0, displayBounds: displayBounds)
-        } ?? false
+        let pushOut = hasPushOutSeparator(items: items, controls: controls)
+
+        let hReliable: Bool
+        let ahReliable: Bool
+        if pushOut {
+            hReliable = byID[controls.hiddenSeparator].map {
+                SectionPartitioner.isSeparatorReliable($0, displayBounds: displayBounds)
+            } ?? false
+            ahReliable = {
+                guard let ah = byID[controls.alwaysHiddenSeparator] else { return false }
+                if let h = byID[controls.hiddenSeparator], h.frame.width >= 1000, ah.frame.minX < h.frame.minX {
+                    return true
+                }
+                return SectionPartitioner.isSeparatorReliable(ah, displayBounds: displayBounds)
+            }()
+        } else {
+            hReliable = byID[controls.hiddenSeparator]?.isOnScreen ?? false
+            ahReliable = byID[controls.alwaysHiddenSeparator]?.isOnScreen ?? false
+        }
 
         var previousSection: [CGWindowID: BarSection] = [:]
         var previousRank: [CGWindowID: Int] = [:]
+        var identityCounts: [ItemIdentity: Int] = [:]
+        for section in BarSection.allCases {
+            for item in previous[section, default: []] {
+                if let id = item.identity { identityCounts[id, default: 0] += 1 }
+            }
+        }
+        var previousIdentitySection: [ItemIdentity: BarSection] = [:]
+        var previousIdentityRank: [ItemIdentity: Int] = [:]
         for section in BarSection.allCases {
             for (idx, item) in previous[section, default: []].enumerated() {
                 previousSection[item.windowID] = section
                 previousRank[item.windowID] = idx
+                if let id = item.identity, identityCounts[id] == 1 {
+                    previousIdentitySection[id] = section
+                    previousIdentityRank[id] = idx
+                }
             }
         }
 
         var result: BarLayout = [.alwaysHidden: [], .hidden: [], .visible: []]
+        var seenWindowIDs: Set<CGWindowID> = []
+        var seenIdentities: Set<ItemIdentity> = []
+
         for section in BarSection.allCases {
             for item in live[section, default: []] {
                 let wid = item.windowID
-                let obscured = ControlGuard.isObscured(item, displayBounds: displayBounds)
+                seenWindowIDs.insert(wid)
+                if let id = item.identity { seenIdentities.insert(id) }
+                let offscreen = isOffscreenInEditor(item, hasPushOutSeparator: pushOut, displayBounds: displayBounds)
+                let prev = previousSection[wid] ?? (offscreen ? item.identity.flatMap { previousIdentitySection[$0] } : nil)
                 let targetSection: BarSection
-                if let prev = previousSection[wid] {
-                    if obscured {
+                if let prev {
+                    if offscreen {
                         targetSection = prev
                     } else if !hReliable && !ahReliable {
                         targetSection = prev
@@ -58,14 +132,47 @@ public enum LayoutPlanner {
             }
         }
 
-        // Preserve relative order of obscured items from `previous` while keeping on-screen live order.
+        // Retain squeezed-out items from `previous` that macOS omitted from `live` while their owning apps still run.
+        if let runningPIDs {
+            for section in BarSection.allCases {
+                for prevItem in previous[section, default: []] {
+                    guard !controls.all.contains(prevItem.windowID),
+                          !seenWindowIDs.contains(prevItem.windowID) else { continue }
+                    if let id = prevItem.identity, seenIdentities.contains(id) { continue }
+                    let isAlive: Bool
+                    if let pid = prevItem.pid {
+                        isAlive = runningPIDs.contains(pid)
+                    } else {
+                        isAlive = aliveUnownedWindowIDs.contains(prevItem.windowID)
+                    }
+                    guard isAlive else { continue }
+                    var retained = prevItem
+                    retained.isOnScreen = false
+                    seenWindowIDs.insert(retained.windowID)
+                    if let id = retained.identity { seenIdentities.insert(id) }
+                    result[section, default: []].append(retained)
+                }
+            }
+        }
+
+        func rank(of item: BarItem) -> Int {
+            previousRank[item.windowID]
+                ?? item.identity.flatMap { previousIdentityRank[$0] }
+                ?? Int.max
+        }
+
+        // Preserve relative order of off-screen items from `previous` while keeping on-screen live order.
         for section in BarSection.allCases {
             let sectionItems = result[section, default: []]
-            guard sectionItems.contains(where: { ControlGuard.isObscured($0, displayBounds: displayBounds) }) else { continue }
-            let onScreen = sectionItems.filter { !ControlGuard.isObscured($0, displayBounds: displayBounds) }
+            guard sectionItems.contains(where: {
+                isOffscreenInEditor($0, hasPushOutSeparator: pushOut, displayBounds: displayBounds)
+            }) else { continue }
+            let onScreen = sectionItems.filter {
+                !isOffscreenInEditor($0, hasPushOutSeparator: pushOut, displayBounds: displayBounds)
+            }
             let offScreen = sectionItems
-                .filter { ControlGuard.isObscured($0, displayBounds: displayBounds) }
-                .sorted { (previousRank[$0.windowID] ?? Int.max) < (previousRank[$1.windowID] ?? Int.max) }
+                .filter { isOffscreenInEditor($0, hasPushOutSeparator: pushOut, displayBounds: displayBounds) }
+                .sorted { (rank(of: $0), $0.frame.minX, $0.windowID) < (rank(of: $1), $1.frame.minX, $1.windowID) }
             result[section] = offScreen + onScreen
         }
         return result

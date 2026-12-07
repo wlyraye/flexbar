@@ -277,9 +277,9 @@ final class BarCoordinator {
         if state.expansion != .collapsed {
             state.setExpansion(.collapsed)
             applyCurrentExpansion()
-            await settleAndRefresh()
+            await settleAndRefresh(forceOwnershipRead: true)
         } else {
-            await scanner.refresh()
+            await scanner.refresh(forceOwnershipRead: true)
         }
         guard isEditorSessionRequested, editorGeneration == generation else { return }
         captureStableLayoutIfReliable()
@@ -428,6 +428,9 @@ final class BarCoordinator {
 
         store.migrateIdentities(items)
         let layout = SectionPartitioner.partition(items, controls: controls)
+        if state.expansion == .collapsed {
+            stableLayout = layout
+        }
         let obscured = Set(items.filter { ControlGuard.isObscured($0, displayBounds: display.frame) }.map(\.windowID))
         let allWedgedItems = state.expansion == .collapsed ? SectionPartitioner.wedgedBetweenHiddenAndIcon(items, controls: controls) : []
         let allWedgedIDs = Set(allWedgedItems.map(\.windowID))
@@ -764,7 +767,7 @@ final class BarCoordinator {
         host.applyExpansion(state.expansion, unsafeSeparators: unsafe, controlIDs: controls)
     }
 
-    private func settleAndRefresh() async {
+    private func settleAndRefresh(forceOwnershipRead: Bool = false) async {
         let baseline = Dictionary(scanner.items.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a })
         var checker = SettleChecker(baseline: baseline)
         let start = ContinuousClock.now
@@ -776,7 +779,7 @@ final class BarCoordinator {
             let current = Dictionary(snap.items.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a })
             if checker.observe(current, elapsed: ContinuousClock.now - start) { break }
         }
-        await scanner.refresh()
+        await scanner.refresh(forceOwnershipRead: forceOwnershipRead)
     }
 
     private func captureStableLayoutIfReliable() {
@@ -784,6 +787,15 @@ final class BarCoordinator {
         if LayoutPlanner.isReliableSnapshot(items: scanner.items, controls: controls, displayBounds: display.frame) {
             stableLayout = SectionPartitioner.partition(scanner.items, controls: controls)
         }
+    }
+
+    private func areControlsOnScreenInEditor() -> Bool {
+        guard let controls = currentControls() else { return false }
+        let byID = Dictionary(scanner.items.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+        guard let ah = byID[controls.alwaysHiddenSeparator],
+              let h = byID[controls.hiddenSeparator],
+              let icon = byID[controls.icon] else { return false }
+        return ah.isOnScreen && h.isOnScreen && icon.isOnScreen
     }
 
     private func updateDisplayLayout() {
@@ -798,24 +810,64 @@ final class BarCoordinator {
             editorPhase = .noWindows
             return
         }
-        guard let display = scanner.activeDisplay, let controls = currentControls() else {
+        guard let display = scanner.activeDisplay else {
             displayLayout = [:]
             obscuredIDs = []
             obscuredCount = 0
             editorPhase = .controlsMissing
             return
         }
-        let live = SectionPartitioner.partition(scanner.items, controls: controls)
-        displayLayout = LayoutPlanner.reconcile(
-            live: live, previous: stableLayout, items: scanner.items,
-            controls: controls, displayBounds: display.frame
-        )
-        let obscured = Set(scanner.items.filter {
-            !controls.all.contains($0.windowID) && ControlGuard.isObscured($0, displayBounds: display.frame)
-        }.map(\.windowID))
-        obscuredIDs = obscured
-        obscuredCount = obscured.count
-        editorPhase = .ready
+
+        let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        if let controls = currentControls() {
+            let live = SectionPartitioner.partition(scanner.items, controls: controls)
+            let liveIDs = Set(scanner.items.map(\.windowID))
+            let missingUnownedIDs = Set(
+                stableLayout.values.joined()
+                    .filter { $0.pid == nil && !controls.all.contains($0.windowID) && !liveIDs.contains($0.windowID) }
+                    .map(\.windowID)
+            )
+            let aliveUnowned = Set(
+                WindowListParser.windows(withIDs: missingUnownedIDs)
+                    .filter { $0.frame.width > 0 }
+                    .map(\.windowID)
+            )
+            displayLayout = LayoutPlanner.reconcile(
+                live: live, previous: stableLayout, items: scanner.items,
+                controls: controls, displayBounds: display.frame,
+                runningPIDs: runningPIDs, aliveUnownedWindowIDs: aliveUnowned
+            )
+            let obscured = LayoutPlanner.offscreenEditorItemIDs(
+                in: displayLayout, items: scanner.items, controls: controls, displayBounds: display.frame
+            )
+            obscuredIDs = obscured
+            obscuredCount = obscured.count
+            editorPhase = .ready
+        } else if state.isEditingLayout, !stableLayout.isEmpty {
+            let liveByID = Dictionary(scanner.items.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+            var fallback: BarLayout = [.alwaysHidden: [], .hidden: [], .visible: []]
+            for section in BarSection.allCases {
+                fallback[section] = stableLayout[section, default: []].compactMap { prev in
+                    if let liveItem = liveByID[prev.windowID] { return liveItem }
+                    guard let pid = prev.pid, runningPIDs.contains(pid) else { return nil }
+                    var retained = prev
+                    retained.isOnScreen = false
+                    return retained
+                }
+            }
+            displayLayout = fallback
+            let obscured = LayoutPlanner.offscreenEditorItemIDs(
+                in: displayLayout, items: scanner.items, controls: nil, displayBounds: display.frame
+            )
+            obscuredIDs = obscured
+            obscuredCount = obscured.count
+            editorPhase = .ready
+        } else {
+            displayLayout = [:]
+            obscuredIDs = []
+            obscuredCount = 0
+            editorPhase = .controlsMissing
+        }
     }
 
     private func refreshSnapshotsIfPermitted(force: Bool = true) async {
@@ -826,7 +878,14 @@ final class BarCoordinator {
             return
         }
         let controls = currentControls()?.all ?? []
-        let targets = scanner.items.filter { !controls.contains($0.windowID) }
+        var byID: [CGWindowID: BarItem] = [:]
+        for item in displayLayout.values.joined() where !controls.contains(item.windowID) {
+            byID[item.windowID] = item
+        }
+        for item in scanner.items where !controls.contains(item.windowID) {
+            byID[item.windowID] = item
+        }
+        let targets = Array(byID.values)
         guard force || snapshotter.needsCapture(items: targets) else { return }
         await snapshotter.captureOnDemand(items: targets, displayID: display.id)
     }
@@ -841,13 +900,19 @@ final class BarCoordinator {
             defer { pendingDropIDs.remove(next.item.windowID) }
 
             guard next.generation == editorGeneration, state.isEditingLayout else { continue }
-            guard let display = scanner.activeDisplay, let controls = currentControls() else { continue }
-            guard let target = LayoutPlanner.resolveDrop(
-                item: next.item, to: next.section, at: next.index,
-                in: displayLayout, controls: controls
-            ) else { continue }
+            guard scanner.activeDisplay != nil else { continue }
+
+            if let preControls = currentControls(),
+               LayoutPlanner.resolveDrop(
+                   item: next.item, to: next.section, at: next.index,
+                   in: displayLayout, controls: preControls
+               ) == nil {
+                continue
+            }
 
             let needCollapse = obscuredCount > 0
+                || obscuredIDs.contains(next.item.windowID)
+                || !areControlsOnScreenInEditor()
             if needCollapse {
                 host.applyExpansion(.collapsed)
                 await settleAndRefresh()
@@ -857,17 +922,58 @@ final class BarCoordinator {
                 }
             }
 
+            guard let activeDisplay = scanner.activeDisplay,
+                  let activeControls = currentControls(),
+                  let target = LayoutPlanner.resolveDrop(
+                      item: next.item, to: next.section, at: next.index,
+                      in: displayLayout, controls: activeControls
+                  ) else {
+                if needCollapse, next.generation == editorGeneration, state.isEditingLayout {
+                    host.applyExpansion(.expandedAll)
+                    await settleAndRefresh()
+                    updateDisplayLayout()
+                }
+                continue
+            }
+
             var dropSucceeded = false
             backgroundDragCooldownUntil = nil
             do {
                 try await drag.runTransaction {
-                    try await self.drag.move(next.item.windowID, to: target, displayBounds: display.frame, maxAttempts: 2)
+                    try await self.drag.move(
+                        next.item.windowID, to: target, displayBounds: activeDisplay.frame, maxAttempts: 2
+                    )
                 }
                 dropSucceeded = true
             } catch {
-                Log.bar.error("layout editor drop failed: \(error, privacy: .public)")
-                if next.generation == editorGeneration, state.isEditingLayout {
-                    showEditorError(String(localized: "Couldn’t move that icon. Try dragging it again."))
+                if !needCollapse, next.generation == editorGeneration, state.isEditingLayout {
+                    host.applyExpansion(.collapsed)
+                    await settleAndRefresh()
+                    if next.generation == editorGeneration, state.isEditingLayout,
+                       let collapsedDisplay = scanner.activeDisplay,
+                       let collapsedControls = currentControls(),
+                       let collapsedTarget = LayoutPlanner.resolveDrop(
+                           item: next.item, to: next.section, at: next.index,
+                           in: displayLayout, controls: collapsedControls
+                       ) {
+                        do {
+                            try await drag.runTransaction {
+                                try await self.drag.move(
+                                    next.item.windowID, to: collapsedTarget,
+                                    displayBounds: collapsedDisplay.frame, maxAttempts: 2
+                                )
+                            }
+                            dropSucceeded = true
+                        } catch {
+                            Log.bar.error("collapsed fallback editor drop failed: \(error, privacy: .public)")
+                        }
+                    }
+                }
+                if !dropSucceeded {
+                    Log.bar.error("layout editor drop failed: \(error, privacy: .public)")
+                    if next.generation == editorGeneration, state.isEditingLayout {
+                        showEditorError(String(localized: "Couldn’t move that icon. Try dragging it again."))
+                    }
                 }
             }
 

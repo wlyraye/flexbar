@@ -127,7 +127,7 @@ struct LayoutBoardView: View {
             }
             if offscreen > 0 {
                 Label {
-                    Text("\(offscreen) icons are off-screen (e.g. behind the notch) and have no preview, but can still be dragged.")
+                    Text("\(offscreen) icons don’t fit in the menu bar right now, but can still be dragged here.")
                 } icon: {
                     Image(systemName: "eye.trianglebadge.exclamationmark")
                 }
