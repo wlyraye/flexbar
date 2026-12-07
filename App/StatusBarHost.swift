@@ -97,11 +97,10 @@ final class StatusBarHost: NSObject {
             alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
             hiddenSeparator?.mode = .zero
         case .expandedAll:
-            // Use 1 pt `.zero` separators when horizontal menu bar room is tight so the divider lines themselves never
-            // push Hidden or Always Hidden icons behind the notch or off screen.
-            let mode: SeparatorItem.Mode = compactEditorSeparators ? .zero : .line
-            hiddenSeparator?.mode = mode
-            alwaysHiddenSeparator?.mode = mode
+            // FlexBarIcon itself separates Hidden from Visible, so keep HiddenSeparator at 1 pt `.zero` and only draw
+            // a single 8 pt `.line` divider between Always Hidden and Hidden (collapsing to 1 pt `.zero` if tight).
+            hiddenSeparator?.mode = .zero
+            alwaysHiddenSeparator?.mode = compactEditorSeparators ? .zero : .line
         }
         updateIconSymbol()
     }

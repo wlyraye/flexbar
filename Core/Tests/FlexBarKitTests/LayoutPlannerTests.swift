@@ -132,14 +132,14 @@ import Testing
         let alwaysHiddenIcon = BarItem(windowID: 2, frame: CGRect(x: -667, y: 0, width: 38, height: 33), isOnScreen: false)
 
         // Case 1: Only 44 pt usable space left of FlexBarIcon (`904 - (848 + 12) = 44 pt`), with one 38 pt Hidden icon.
-        // Two 8 pt `.line` dividers (`38 + 16 = 54 > 44`) would push the Hidden icon behind the notch -> compact!
+        // One 8 pt `.line` divider + one 1 pt `.zero` separator (`38 + 9 = 47 > 44`) would crowd the Hidden icon -> compact!
         let tightIcon = BarItem(windowID: 100, frame: CGRect(x: 904, y: 0, width: 38, height: 33), isOnScreen: true)
         #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
             stableLayout: [.alwaysHidden: [], .hidden: [hiddenIcon], .visible: []],
             items: [hiddenIcon, tightIcon], controls: controls, display: notched
         ))
 
-        // Case 2: Spacious bar (`1051 - 860 = 191 pt` usable) easily fits both items + 16 pt of `.line` dividers.
+        // Case 2: Spacious bar (`1051 - 860 = 191 pt` usable) easily fits both items + 9 pt of editor separators.
         let roomyIcon = BarItem(windowID: 100, frame: CGRect(x: 1051, y: 0, width: 38, height: 33), isOnScreen: true)
         #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
             stableLayout: [.alwaysHidden: [alwaysHiddenIcon], .hidden: [hiddenIcon], .visible: []],
@@ -154,11 +154,46 @@ import Testing
 
         // Case 4: Non-notched display uses conservative app-menu margin (`320 pt`).
         let external = DisplayGeometry(id: 2, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), menuBarHeight: 30)
-        let tightExternalIcon = BarItem(windowID: 100, frame: CGRect(x: 370, y: 0, width: 38, height: 30), isOnScreen: true)
+        let tightExternalIcon = BarItem(windowID: 100, frame: CGRect(x: 365, y: 0, width: 38, height: 30), isOnScreen: true)
         #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
             stableLayout: [.alwaysHidden: [], .hidden: [hiddenIcon], .visible: []],
             items: [hiddenIcon, tightExternalIcon], controls: controls, display: external
         ))
+    }
+
+    @Test func reconcilePreservesOffscreenItemToTheRightOfAnOnScreenNeighbor() {
+        // Collapsed order in Always Hidden: [Google Drive (0), Bob (1), Clash Verge (2)].
+        let drive = BarItem(windowID: 47047, frame: CGRect(x: -718, y: 0, width: 32, height: 33),
+                            isOnScreen: false, bundleID: "com.google.drivefs", pid: 801, identityKey: "desc:Google Drive")
+        let bob = BarItem(windowID: 9968, frame: CGRect(x: -686, y: 0, width: 38, height: 33),
+                          isOnScreen: false, bundleID: "com.hezongyidev.Bob", pid: 802, identityKey: "idx:0")
+        let clash = BarItem(windowID: 40, frame: CGRect(x: -648, y: 0, width: 34, height: 33),
+                            isOnScreen: false, bundleID: "io.github.clash-verge-rev.clash-verge-rev", pid: 803, identityKey: "help:Clash")
+        let previous: BarLayout = [.alwaysHidden: [drive, bob, clash], .hidden: [], .visible: []]
+
+        // In `.expandedAll`: `drive` is off-screen behind the notch, `bob` is visibly on screen, and `clash` (which
+        // belongs to the right of `bob`) is omitted from `live` while its process is still running.
+        let driveLive = BarItem(windowID: 47047, frame: CGRect(x: 827, y: 0, width: 32, height: 33),
+                                isOnScreen: false, bundleID: "com.google.drivefs", pid: 801, identityKey: "desc:Google Drive")
+        let bobLive = BarItem(windowID: 9968, frame: CGRect(x: 893, y: 0, width: 38, height: 33),
+                              isOnScreen: true, bundleID: "com.hezongyidev.Bob", pid: 802, identityKey: "idx:0")
+        let ah = BarItem(windowID: 102, frame: CGRect(x: 931, y: 0, width: 8, height: 33), isOnScreen: true)
+        let h = BarItem(windowID: 101, frame: CGRect(x: 1054, y: 0, width: 1, height: 33), isOnScreen: true)
+        let icon = BarItem(windowID: 100, frame: CGRect(x: 1055, y: 0, width: 38, height: 33), isOnScreen: true)
+
+        let liveItems = [driveLive, bobLive, ah, h, icon]
+        let live = SectionPartitioner.partition(liveItems, controls: controls)
+        let reconciled = LayoutPlanner.reconcile(
+            live: live,
+            previous: previous,
+            items: liveItems,
+            controls: controls,
+            displayBounds: display,
+            runningPIDs: [801, 802, 803]
+        )
+
+        // `clash` (40) must remain to the RIGHT of `bob` (9968), not prepended before `bob`.
+        #expect(reconciled[.alwaysHidden]?.map(\.windowID) == [47047, 9968, 40])
     }
 
     @Test func reconcileRetainsSqueezedZeroWidthAndOmittedHiddenItemsWithOriginalSize() {

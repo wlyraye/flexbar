@@ -53,15 +53,16 @@ public enum LayoutPlanner {
         return ids
     }
 
-    /// Returns `true` when displaying visible `.line` separators in `.expandedAll` would crowd Hidden or Always Hidden
-    /// icons past the usable left edge (notch keep-out margin on notched displays, or app-menu margin on non-notched
-    /// displays), so the Layout editor should switch both separators to 1 pt `.zero` width instead.
+    /// Returns `true` when displaying the `.line` divider between Always Hidden and Hidden in `.expandedAll` would
+    /// crowd Hidden or Always Hidden icons past the usable left edge (notch keep-out margin on notched displays, or
+    /// app-menu margin on non-notched displays), so the Layout editor should collapse it to 1 pt `.zero` width instead.
     public static func shouldUseCompactSeparatorsInEditor(
         stableLayout: BarLayout,
         items: [BarItem],
         controls: BarControlIDs,
         display: DisplayGeometry,
         lineWidth: CGFloat = 8,
+        zeroWidth: CGFloat = 1,
         notchKeepOutMargin: CGFloat = 12,
         nonNotchedMenuMargin: CGFloat = 320
     ) -> Bool {
@@ -78,7 +79,7 @@ public enum LayoutPlanner {
             leftUsableEdge = display.frame.minX + nonNotchedMenuMargin
         }
         let availableWidth = icon.frame.minX - leftUsableEdge
-        return totalItemsWidth + lineWidth * 2 > availableWidth
+        return totalItemsWidth + lineWidth + zeroWidth > availableWidth
     }
 
     /// Reconciles live editing layout with the last reliable collapsed snapshot so items squeezed behind the notch,
@@ -191,13 +192,13 @@ public enum LayoutPlanner {
             }
         }
 
-        func rank(of item: BarItem) -> Int {
-            previousRank[item.windowID]
-                ?? item.identity.flatMap { previousIdentityRank[$0] }
-                ?? Int.max
+        func rank(of item: BarItem) -> Int? {
+            previousRank[item.windowID] ?? item.identity.flatMap { previousIdentityRank[$0] }
         }
 
-        // Preserve relative order of off-screen items from `previous` while keeping on-screen live order.
+        // Merge off-screen items back into their `previousRank`-relative slots among on-screen items so an off-screen
+        // item sitting to the right of an on-screen item (e.g. Clash Verge to the right of Bob) never jumps to its left,
+        // while still preserving any live on-screen reorders.
         for section in BarSection.allCases {
             let sectionItems = result[section, default: []]
             guard sectionItems.contains(where: {
@@ -208,8 +209,29 @@ public enum LayoutPlanner {
             }
             let offScreen = sectionItems
                 .filter { isOffscreenInEditor($0, hasPushOutSeparator: pushOut, displayBounds: displayBounds) }
-                .sorted { (rank(of: $0), $0.frame.minX, $0.windowID) < (rank(of: $1), $1.frame.minX, $1.windowID) }
-            result[section] = offScreen + onScreen
+                .sorted { a, b in
+                    let ra = rank(of: a) ?? -1
+                    let rb = rank(of: b) ?? -1
+                    if ra != rb { return ra < rb }
+                    return (a.frame.minX, a.windowID) < (b.frame.minX, b.windowID)
+                }
+
+            var merged: [BarItem] = []
+            merged.reserveCapacity(sectionItems.count)
+            var offIdx = 0
+            for liveItem in onScreen {
+                let liveRank = rank(of: liveItem) ?? Int.max
+                while offIdx < offScreen.count, (rank(of: offScreen[offIdx]) ?? -1) < liveRank {
+                    merged.append(offScreen[offIdx])
+                    offIdx += 1
+                }
+                merged.append(liveItem)
+            }
+            while offIdx < offScreen.count {
+                merged.append(offScreen[offIdx])
+                offIdx += 1
+            }
+            result[section] = merged
         }
         return result
     }
