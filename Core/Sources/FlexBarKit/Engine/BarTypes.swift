@@ -27,40 +27,49 @@ public enum ExpansionState: Int, Comparable, Hashable, Sendable {
     }
 }
 
-/// Stable autosave names for FlexBar's three status items.
+/// Stable autosave names for FlexBar's status items.
 public enum BarControlNames {
     public static let icon = "FlexBarIcon"
     public static let hiddenSeparator = "FlexBarHiddenSeparator"
     public static let alwaysHiddenSeparator = "FlexBarAlwaysHiddenSeparator"
+    /// Ephemeral Layout-editor overflow cutoff separator (exists only while editing a partially overflowing bar).
+    public static let overflowSeparator = "FlexBarOverflowSeparator"
 }
 
-/// Window IDs of FlexBar's three status items in the active menu bar.
+/// Window IDs of FlexBar's status items in the active menu bar.
 public struct BarControlIDs: Hashable, Sendable {
     public var icon: CGWindowID
     public var hiddenSeparator: CGWindowID
     public var alwaysHiddenSeparator: CGWindowID
+    public var overflowSeparator: CGWindowID?
 
-    public init(icon: CGWindowID, hiddenSeparator: CGWindowID, alwaysHiddenSeparator: CGWindowID) {
+    public init(icon: CGWindowID, hiddenSeparator: CGWindowID, alwaysHiddenSeparator: CGWindowID,
+                overflowSeparator: CGWindowID? = nil) {
         self.icon = icon
         self.hiddenSeparator = hiddenSeparator
         self.alwaysHiddenSeparator = alwaysHiddenSeparator
+        self.overflowSeparator = overflowSeparator
     }
 
     public var all: Set<CGWindowID> {
-        [icon, hiddenSeparator, alwaysHiddenSeparator]
+        var ids: Set<CGWindowID> = [icon, hiddenSeparator, alwaysHiddenSeparator]
+        if let overflowSeparator { ids.insert(overflowSeparator) }
+        return ids
     }
 }
 
-/// Real window frames (CG global coordinates) of FlexBar's three status items.
+/// Real window frames (CG global coordinates) of FlexBar's status items.
 public struct BarControlFrames: Hashable, Sendable {
     public var icon: CGRect?
     public var hidden: CGRect?
     public var alwaysHidden: CGRect?
+    public var overflow: CGRect?
 
-    public init(icon: CGRect? = nil, hidden: CGRect? = nil, alwaysHidden: CGRect? = nil) {
+    public init(icon: CGRect? = nil, hidden: CGRect? = nil, alwaysHidden: CGRect? = nil, overflow: CGRect? = nil) {
         self.icon = icon
         self.hidden = hidden
         self.alwaysHidden = alwaysHidden
+        self.overflow = overflow
     }
 }
 

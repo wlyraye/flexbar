@@ -13,9 +13,21 @@ final class StatusBarHost: NSObject {
     var canManageItemsProvider: () -> Bool = { true }
     var isSupportedOSProvider: () -> Bool = { true }
 
+    enum EditorSeparatorMode: Equatable {
+        /// `H = .zero`, `AH = .line` (single divider between Always Hidden and Hidden).
+        case line
+        /// `H = .zero`, `AH = .zero` (no divider line; also used alongside an active overflow cutoff separator).
+        case compact
+        /// `H = .zero`, `AH = .pushOut` (all Hidden fit, 0 Always Hidden fit; no divider line).
+        case pushOutAlwaysHidden
+        /// `H = .pushOut`, `AH = .parked` (0 Hidden fit; no divider line).
+        case pushOutAll
+    }
+
     private var iconItem: NSStatusItem?
     private var hiddenSeparator: SeparatorItem?
     private var alwaysHiddenSeparator: SeparatorItem?
+    private var overflowSeparator: SeparatorItem?
     private var iconImageView: NSImageView?
 
     private var iconWindowObservation: NSObjectProtocol?
@@ -23,7 +35,7 @@ final class StatusBarHost: NSObject {
     private var replicaTracker = ReplicaClickTracker()
 
     private var currentExpansion: ExpansionState = .collapsed
-    private var compactEditorSeparators = false
+    private var editorSeparatorMode: EditorSeparatorMode = .line
     private var unsafeSeparators: Set<CGWindowID> = []
     private var lastControlIDs: BarControlIDs?
     private var lastIconSymbolName: String?
@@ -35,20 +47,49 @@ final class StatusBarHost: NSObject {
         "NSStatusItem Preferred Position \(autosave)"
     }
 
+    var hasOverflowSeparator: Bool { overflowSeparator != nil }
+
     var controlFrames: BarControlFrames {
         BarControlFrames(
             icon: iconItem?.button?.window.map { Coordinates.cgRect(fromAppKit: $0.frame) },
             hidden: hiddenSeparator?.cgFrame,
-            alwaysHidden: alwaysHiddenSeparator?.cgFrame
+            alwaysHidden: alwaysHiddenSeparator?.cgFrame,
+            overflow: overflowSeparator?.cgFrame
         )
     }
 
     func installManaged() {
         guard iconItem == nil else { return }
+        UserDefaults.standard.removeObject(forKey: Self.positionKey(BarControlNames.overflowSeparator))
         seedAndSanitizeLaunchPositions()
         createStatusItems()
         applyExpansion(.collapsed)
         installReplicaClickMonitor()
+    }
+
+    func installOverflowSeparator() {
+        removeOverflowSeparator()
+        UserDefaults.standard.set(100_000.0, forKey: Self.positionKey(BarControlNames.overflowSeparator))
+        let pushLen = Coordinates.currentPushOutLength()
+        let sep = SeparatorItem(
+            autosaveName: BarControlNames.overflowSeparator,
+            label: "FlexBar Overflow Separator",
+            initialLength: 0,
+            pushOutLength: pushLen
+        )
+        sep.mode = .parked
+        overflowSeparator = sep
+    }
+
+    func expandOverflowSeparator() {
+        overflowSeparator?.pushOutLength = Coordinates.currentPushOutLength()
+        overflowSeparator?.mode = .pushOut
+    }
+
+    func removeOverflowSeparator() {
+        overflowSeparator?.remove()
+        overflowSeparator = nil
+        UserDefaults.standard.removeObject(forKey: Self.positionKey(BarControlNames.overflowSeparator))
     }
 
     func installNoticeOnly() {
@@ -61,15 +102,16 @@ final class StatusBarHost: NSObject {
     }
 
     func applyExpansion(_ state: ExpansionState, unsafeSeparators: Set<CGWindowID> = [],
-                        controlIDs: BarControlIDs? = nil, compactEditorSeparators: Bool = false) {
+                        controlIDs: BarControlIDs? = nil, editorSeparatorMode: EditorSeparatorMode = .line) {
         currentExpansion = state
-        self.compactEditorSeparators = state == .expandedAll ? compactEditorSeparators : false
+        self.editorSeparatorMode = state == .expandedAll ? editorSeparatorMode : .line
         self.unsafeSeparators = unsafeSeparators
         self.lastControlIDs = controlIDs
 
         let pushLen = Coordinates.currentPushOutLength()
         hiddenSeparator?.pushOutLength = pushLen
         alwaysHiddenSeparator?.pushOutLength = pushLen
+        overflowSeparator?.pushOutLength = pushLen
 
         let hUnsafe = controlIDs.map { unsafeSeparators.contains($0.hiddenSeparator) } ?? false
         let ahUnsafe = controlIDs.map { unsafeSeparators.contains($0.alwaysHiddenSeparator) } ?? false
@@ -97,10 +139,24 @@ final class StatusBarHost: NSObject {
             alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
             hiddenSeparator?.mode = .zero
         case .expandedAll:
-            // FlexBarIcon itself separates Hidden from Visible, so keep HiddenSeparator at 1 pt `.zero` and only draw
-            // a single 8 pt `.line` divider between Always Hidden and Hidden (collapsing to 1 pt `.zero` if tight).
-            hiddenSeparator?.mode = .zero
-            alwaysHiddenSeparator?.mode = compactEditorSeparators ? .zero : .line
+            switch editorSeparatorMode {
+            case .line:
+                // FlexBarIcon separates Hidden from Visible; only draw the single divider between Always Hidden and Hidden.
+                hiddenSeparator?.mode = .zero
+                alwaysHiddenSeparator?.mode = .line
+            case .compact:
+                // Tight or partially overflowing bar: show no divider lines.
+                hiddenSeparator?.mode = .zero
+                alwaysHiddenSeparator?.mode = .zero
+            case .pushOutAlwaysHidden:
+                // All Hidden fit, 0 Always Hidden fit: show no divider line and push Always Hidden cleanly off screen.
+                alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .pushOut
+                hiddenSeparator?.mode = .zero
+            case .pushOutAll:
+                // 0 Hidden fit: show no divider line and keep Hidden + Always Hidden cleanly pushed off screen.
+                hiddenSeparator?.mode = hUnsafe ? .zero : .pushOut
+                alwaysHiddenSeparator?.mode = ahUnsafe ? .zero : .parked
+            }
         }
         updateIconSymbol()
     }
@@ -111,7 +167,7 @@ final class StatusBarHost: NSObject {
             currentExpansion,
             unsafeSeparators: unsafeSeparators,
             controlIDs: lastControlIDs,
-            compactEditorSeparators: compactEditorSeparators
+            editorSeparatorMode: editorSeparatorMode
         )
     }
 
@@ -151,6 +207,7 @@ final class StatusBarHost: NSObject {
         }()
         let keepAH = preserveAlwaysHidden && alwaysHiddenSeparator != nil && currentAH > hidden && ahLeftOfH
 
+        removeOverflowSeparator()
         teardownIconObserver()
         if let i = iconItem { NSStatusBar.system.removeStatusItem(i) }
         hiddenSeparator?.remove()
@@ -185,7 +242,7 @@ final class StatusBarHost: NSObject {
         } else {
             createStatusItems()
         }
-        applyExpansion(currentExpansion, compactEditorSeparators: compactEditorSeparators)
+        applyExpansion(currentExpansion, editorSeparatorMode: editorSeparatorMode)
     }
 
     func showContextMenu() {
@@ -318,6 +375,7 @@ final class StatusBarHost: NSObject {
     }
 
     private func observeIconWindow() {
+        removeOverflowSeparator()
         teardownIconObserver()
         guard let win = iconItem?.button?.window else { return }
         iconWindowObservation = NotificationCenter.default.addObserver(

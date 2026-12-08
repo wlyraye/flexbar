@@ -131,15 +131,14 @@ import Testing
         let hiddenIcon = BarItem(windowID: 1, frame: CGRect(x: -579, y: 0, width: 38, height: 33), isOnScreen: false)
         let alwaysHiddenIcon = BarItem(windowID: 2, frame: CGRect(x: -667, y: 0, width: 38, height: 33), isOnScreen: false)
 
-        // Case 1: Only 44 pt usable space left of FlexBarIcon (`904 - (848 + 12) = 44 pt`), with one 38 pt Hidden icon.
-        // One 8 pt `.line` divider + one 1 pt `.zero` separator (`38 + 9 = 47 > 44`) would crowd the Hidden icon -> compact!
+        // Case 1: Only 36 pt usable space left of FlexBarIcon (`904 - (848 + 20) = 36 pt`), with one 38 pt Hidden icon.
         let tightIcon = BarItem(windowID: 100, frame: CGRect(x: 904, y: 0, width: 38, height: 33), isOnScreen: true)
         #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
             stableLayout: [.alwaysHidden: [], .hidden: [hiddenIcon], .visible: []],
             items: [hiddenIcon, tightIcon], controls: controls, display: notched
         ))
 
-        // Case 2: Spacious bar (`1051 - 860 = 191 pt` usable) easily fits both items + 9 pt of editor separators.
+        // Case 2: Spacious bar (`1051 - 868 = 183 pt` usable) easily fits both items + 9 pt of editor separators.
         let roomyIcon = BarItem(windowID: 100, frame: CGRect(x: 1051, y: 0, width: 38, height: 33), isOnScreen: true)
         #expect(LayoutPlanner.shouldUseCompactSeparatorsInEditor(
             stableLayout: [.alwaysHidden: [alwaysHiddenIcon], .hidden: [hiddenIcon], .visible: []],
@@ -159,6 +158,65 @@ import Testing
             stableLayout: [.alwaysHidden: [], .hidden: [hiddenIcon], .visible: []],
             items: [hiddenIcon, tightExternalIcon], controls: controls, display: external
         ))
+    }
+
+    @Test func planEditorSeparatorsPrioritizesHiddenRightToLeftThenAlwaysHiddenRightToLeft() {
+        let notched = DisplayGeometry(
+            id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            menuBarHeight: 33, notchRightX: 848
+        )
+        // Left-to-right order:
+        // Always Hidden: [Drive (32), Bob (38), Clash (34)] = 104 pt
+        // Hidden:        [Antigravity (38), Token (38)]      = 76 pt
+        let drive = BarItem(windowID: 1, frame: CGRect(x: -743, y: 0, width: 32, height: 33), isOnScreen: false)
+        let bob = BarItem(windowID: 2, frame: CGRect(x: -711, y: 0, width: 38, height: 33), isOnScreen: false)
+        let clash = BarItem(windowID: 3, frame: CGRect(x: -673, y: 0, width: 34, height: 33), isOnScreen: false)
+        let antigravity = BarItem(windowID: 4, frame: CGRect(x: -623, y: 0, width: 38, height: 33), isOnScreen: false)
+        let token = BarItem(windowID: 5, frame: CGRect(x: -585, y: 0, width: 38, height: 33), isOnScreen: false)
+        let stable: BarLayout = [
+            .alwaysHidden: [drive, bob, clash],
+            .hidden: [antigravity, token],
+            .visible: [],
+        ]
+
+        func plan(iconMinX: CGFloat) -> EditorSeparatorPlan {
+            let icon = BarItem(windowID: 100, frame: CGRect(x: iconMinX, y: 0, width: 38, height: 33), isOnScreen: true)
+            return LayoutPlanner.planEditorSeparators(
+                stableLayout: stable,
+                items: [drive, bob, clash, antigravity, token, icon],
+                controls: controls,
+                display: notched
+            )
+        }
+
+        // Usable edge = 848 + 20 = 868.
+        // 1) 1070 - 868 = 202 pt >= 180 + 9 -> show single divider line.
+        #expect(plan(iconMinX: 1070) == .showAlwaysHiddenDivider)
+        // 2) 1052 - 868 = 184 pt (>= 180 + 2, < 189) -> no divider line, all 5 fit.
+        #expect(plan(iconMinX: 1052) == .compactAllFit)
+        // 3) 1026 - 868 = 158 pt -> Hidden (76) + Clash (34) + Bob (38) fit; Drive (32) cut off left of Bob.
+        #expect(plan(iconMinX: 1026) == .overflow(.cutoffLeftOf(2)))
+        // 4) 981 - 868 = 113 pt -> Hidden (76) + Clash (34) fit; Drive + Bob cut off left of Clash.
+        #expect(plan(iconMinX: 981) == .overflow(.cutoffLeftOf(3)))
+        // 5) 961 - 868 = 93 pt -> All Hidden (76) fit, 0 Always Hidden fit -> AH pushOut (no extra separator).
+        #expect(plan(iconMinX: 961) == .overflow(.pushOutAlwaysHidden))
+        // 6) 916 - 868 = 48 pt -> Only rightmost Hidden (Token, 38) fits -> cut off left of Token.
+        #expect(plan(iconMinX: 916) == .overflow(.cutoffLeftOf(5)))
+        // 7) 890 - 868 = 22 pt -> 0 Hidden fit -> push out Hidden + Always Hidden.
+        #expect(plan(iconMinX: 890) == .overflow(.pushOutHiddenAndAlwaysHidden))
+
+        // While actively editing with `AH = .pushOut`, pushed-out Always Hidden items count as off-screen in the editor.
+        let ahPushOut = BarItem(windowID: 102, frame: CGRect(x: -639, y: 0, width: 1592, height: 33), isOnScreen: false)
+        let hZero = BarItem(windowID: 101, frame: CGRect(x: 960, y: 0, width: 1, height: 33), isOnScreen: true)
+        let icon = BarItem(windowID: 100, frame: CGRect(x: 961, y: 0, width: 38, height: 33), isOnScreen: true)
+        var tokOn = token.with(frame: CGRect(x: 922, y: 0, width: 38, height: 33)); tokOn.isOnScreen = true
+        var agOn = antigravity.with(frame: CGRect(x: 884, y: 0, width: 38, height: 33)); agOn.isOnScreen = true
+        let editingItems = [drive, bob, clash, ahPushOut, agOn, tokOn, hZero, icon]
+        let editingLayout = SectionPartitioner.partition(editingItems, controls: controls)
+        let offscreenInEdit = LayoutPlanner.offscreenEditorItemIDs(
+            in: editingLayout, items: editingItems, controls: controls, displayBounds: display, isEditingLayout: true
+        )
+        #expect(offscreenInEdit == [1, 2, 3])
     }
 
     @Test func reconcilePreservesOffscreenItemToTheRightOfAnOnScreenNeighbor() {

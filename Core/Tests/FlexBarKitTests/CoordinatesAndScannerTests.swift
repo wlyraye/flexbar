@@ -118,6 +118,30 @@ import Testing
         #expect(controls == BarControlIDs(icon: 30, hiddenSeparator: 20, alwaysHiddenSeparator: 10))
     }
 
+    @Test func locatesOptionalOverflowSeparatorAndExcludesItFromPartitionedSections() {
+        let drive = BarItem(windowID: 1, frame: CGRect(x: -743, y: 0, width: 32, height: 33), isOnScreen: false)
+        let overflow = BarItem(windowID: 99, frame: CGRect(x: -711, y: 0, width: 1592, height: 33),
+                               windowTitle: BarControlNames.overflowSeparator, isOnScreen: false)
+        let bob = BarItem(windowID: 2, frame: CGRect(x: 890, y: 0, width: 38, height: 33), isOnScreen: true)
+        let ah = BarItem(windowID: 10, frame: CGRect(x: 928, y: 0, width: 1, height: 33),
+                         windowTitle: BarControlNames.alwaysHiddenSeparator, isOnScreen: true)
+        let hidden = BarItem(windowID: 3, frame: CGRect(x: 929, y: 0, width: 38, height: 33), isOnScreen: true)
+        let h = BarItem(windowID: 20, frame: CGRect(x: 967, y: 0, width: 1, height: 33),
+                        windowTitle: BarControlNames.hiddenSeparator, isOnScreen: true)
+        let icon = BarItem(windowID: 30, frame: CGRect(x: 968, y: 0, width: 38, height: 33),
+                           windowTitle: BarControlNames.icon, isOnScreen: true)
+
+        let items = [drive, overflow, bob, ah, hidden, h, icon]
+        let frames = BarControlFrames(icon: icon.frame, hidden: h.frame, alwaysHidden: ah.frame, overflow: overflow.frame)
+        let controls = WindowListParser.locateControls(in: items, frames: frames)
+        #expect(controls == BarControlIDs(icon: 30, hiddenSeparator: 20, alwaysHiddenSeparator: 10, overflowSeparator: 99))
+
+        let layout = SectionPartitioner.partition(items, controls: controls!)
+        #expect(layout[.alwaysHidden]?.map(\.windowID) == [1, 2])
+        #expect(layout[.hidden]?.map(\.windowID) == [3])
+        #expect(layout[.visible]?.isEmpty == true)
+    }
+
     @Test func axMatchingMaximizesCardinalityOverGreedyClosestPair() {
         // Windows midX at [100, 106], AX midX at [104, 111]: greedy would steal (106 -> 104, dist 2) and leave 100 unmatched;
         // 1D order-preserving DP matches BOTH (100 -> 104, dist 4) and (106 -> 111, dist 5).

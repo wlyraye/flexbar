@@ -162,7 +162,11 @@ public enum WindowListParser {
                                    title: BarControlNames.alwaysHiddenSeparator, excluding: used) else {
             return nil
         }
-        return BarControlIDs(icon: icon, hiddenSeparator: hidden, alwaysHiddenSeparator: ah)
+        used.insert(ah)
+        let overflow: CGWindowID? = frames.overflow.flatMap { frame in
+            findControl(in: windows, frame: frame, title: BarControlNames.overflowSeparator, excluding: used)
+        }
+        return BarControlIDs(icon: icon, hiddenSeparator: hidden, alwaysHiddenSeparator: ah, overflowSeparator: overflow)
     }
 
     /// Locates whichever of FlexBar's control windows exist in `windows` (handles notice-only mode and partial setup).
@@ -179,6 +183,11 @@ public enum WindowListParser {
                                 title: BarControlNames.alwaysHiddenSeparator, excluding: used) {
             used.insert(ah)
         }
+        if let overflowFrame = frames.overflow,
+           let overflow = findControl(in: windows, frame: overflowFrame,
+                                      title: BarControlNames.overflowSeparator, excluding: used) {
+            used.insert(overflow)
+        }
         return used
     }
 
@@ -186,6 +195,7 @@ public enum WindowListParser {
         BarControlNames.icon,
         BarControlNames.hiddenSeparator,
         BarControlNames.alwaysHiddenSeparator,
+        BarControlNames.overflowSeparator,
     ]
 
     private static func findControl(in windows: [RawBarWindow], frame: CGRect?, title: String,

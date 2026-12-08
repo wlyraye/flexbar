@@ -1,6 +1,27 @@
 import CoreGraphics
 import Foundation
 
+/// Planned separator configuration for Settings → Layout (`.expandedAll`) based on available menu bar space.
+public enum EditorSeparatorPlan: Equatable, Sendable {
+    /// Plenty of room for all Hidden + Always Hidden items plus the 8 pt divider line between Always Hidden and Hidden.
+    case showAlwaysHiddenDivider
+    /// All Hidden + Always Hidden items fit when both separators collapse to 1 pt `.zero` (no divider line).
+    case compactAllFit
+    /// Space is insufficient for all items: show no divider line, display Hidden right-to-left first, then
+    /// Always Hidden right-to-left while space remains, and push all remaining leftmost items cleanly off screen.
+    case overflow(OverflowCutoff)
+
+    public enum OverflowCutoff: Equatable, Sendable {
+        /// All Hidden items fit, 0 Always Hidden items fit: `H = .zero`, `AH = .pushOut` (no extra separator needed).
+        case pushOutAlwaysHidden
+        /// 0 Hidden items fit: `H = .pushOut`, `AH = .parked` (no extra separator needed).
+        case pushOutHiddenAndAlwaysHidden
+        /// Partial fit: `H = .zero`, `AH = .zero`, and place an ephemeral `pushOut` cutoff separator immediately to the
+        /// left of `windowID` (the leftmost item that fits) so everything to its left is pushed off screen deterministically.
+        case cutoffLeftOf(CGWindowID)
+    }
+}
+
 /// Pure layout logic for Settings → Layout: notch-safe reconciliation, drop target computation, and fallback icons.
 public enum LayoutPlanner {
     /// Whether `items` represent a trustworthy snapshot (collapsed push-out separators or both separators on screen).
@@ -38,9 +59,13 @@ public enum LayoutPlanner {
     }
 
     /// Returns the window IDs of all displayed non-control items that currently do not fit on screen in the editor.
+    ///
+    /// Pass `isEditingLayout: true` once `.expandedAll` (including overflow push-out modes) is active so items pushed
+    /// off screen by `AH = .pushOut` or an overflow cutoff separator are still accurately flagged as off-screen.
     public static func offscreenEditorItemIDs(in layout: BarLayout, items: [BarItem],
-                                              controls: BarControlIDs?, displayBounds: CGRect) -> Set<CGWindowID> {
-        let pushOut = hasPushOutSeparator(items: items, controls: controls)
+                                              controls: BarControlIDs?, displayBounds: CGRect,
+                                              isEditingLayout: Bool = false) -> Set<CGWindowID> {
+        let pushOut = !isEditingLayout && hasPushOutSeparator(items: items, controls: controls)
         let controlSet = controls?.all ?? []
         var ids: Set<CGWindowID> = []
         for section in BarSection.allCases {
@@ -53,24 +78,32 @@ public enum LayoutPlanner {
         return ids
     }
 
-    /// Returns `true` when displaying the `.line` divider between Always Hidden and Hidden in `.expandedAll` would
-    /// crowd Hidden or Always Hidden icons past the usable left edge (notch keep-out margin on notched displays, or
-    /// app-menu margin on non-notched displays), so the Layout editor should collapse it to 1 pt `.zero` width instead.
-    public static func shouldUseCompactSeparatorsInEditor(
+    /// Plans how Settings → Layout should configure FlexBar's separators for the available horizontal menu bar width.
+    ///
+    /// - When all Hidden + Always Hidden items plus the 8 pt divider fit, shows the single AlwaysHidden | Hidden divider.
+    /// - When space is tighter, hides all divider lines (`1 pt` `.zero`).
+    /// - When space cannot fit every item, deterministically prioritizes `Hidden` from right to left first, then
+    ///   `Always Hidden` from right to left while space remains, pushing everything else off screen left so macOS never
+    ///   invokes its arbitrary overflow-hiding order.
+    public static func planEditorSeparators(
         stableLayout: BarLayout,
         items: [BarItem],
         controls: BarControlIDs,
         display: DisplayGeometry,
         lineWidth: CGFloat = 8,
         zeroWidth: CGFloat = 1,
-        notchKeepOutMargin: CGFloat = 12,
+        notchKeepOutMargin: CGFloat = 20,
         nonNotchedMenuMargin: CGFloat = 320
-    ) -> Bool {
-        guard let icon = items.first(where: { $0.windowID == controls.icon }) else { return false }
-        let hiddenWidth = stableLayout[.hidden, default: []].reduce(CGFloat(0)) { $0 + max($1.frame.width, 0) }
-        let alwaysHiddenWidth = stableLayout[.alwaysHidden, default: []].reduce(CGFloat(0)) { $0 + max($1.frame.width, 0) }
+    ) -> EditorSeparatorPlan {
+        guard let icon = items.first(where: { $0.windowID == controls.icon }) else {
+            return .showAlwaysHiddenDivider
+        }
+        let hidden = stableLayout[.hidden, default: []]
+        let alwaysHidden = stableLayout[.alwaysHidden, default: []]
+        let hiddenWidth = hidden.reduce(CGFloat(0)) { $0 + max($1.frame.width, 0) }
+        let alwaysHiddenWidth = alwaysHidden.reduce(CGFloat(0)) { $0 + max($1.frame.width, 0) }
         let totalItemsWidth = hiddenWidth + alwaysHiddenWidth
-        guard totalItemsWidth > 0 else { return false }
+        guard totalItemsWidth > 0 else { return .showAlwaysHiddenDivider }
 
         let leftUsableEdge: CGFloat
         if let notchRightX = display.notchRightX {
@@ -78,8 +111,70 @@ public enum LayoutPlanner {
         } else {
             leftUsableEdge = display.frame.minX + nonNotchedMenuMargin
         }
-        let availableWidth = icon.frame.minX - leftUsableEdge
-        return totalItemsWidth + lineWidth + zeroWidth > availableWidth
+        let availableWidth = max(0, icon.frame.minX - leftUsableEdge)
+
+        if totalItemsWidth + lineWidth + zeroWidth <= availableWidth {
+            return .showAlwaysHiddenDivider
+        }
+        if totalItemsWidth + zeroWidth * 2 <= availableWidth {
+            return .compactAllFit
+        }
+
+        // Overflow: prioritize Hidden right-to-left first, then Always Hidden right-to-left while space remains.
+        var remaining = availableWidth - zeroWidth
+        var visibleHidden: [BarItem] = []
+        for item in hidden.reversed() {
+            let width = max(item.frame.width, 0)
+            guard width <= remaining else { break }
+            remaining -= width
+            visibleHidden.append(item)
+        }
+
+        if visibleHidden.count < hidden.count {
+            guard let leftmostVisible = visibleHidden.last else {
+                return .overflow(.pushOutHiddenAndAlwaysHidden)
+            }
+            return .overflow(.cutoffLeftOf(leftmostVisible.windowID))
+        }
+
+        // All Hidden items fit; spend remaining width on Always Hidden right-to-left.
+        remaining -= zeroWidth
+        var visibleAlwaysHidden: [BarItem] = []
+        for item in alwaysHidden.reversed() {
+            let width = max(item.frame.width, 0)
+            guard width <= remaining else { break }
+            remaining -= width
+            visibleAlwaysHidden.append(item)
+        }
+
+        guard let leftmostVisibleAH = visibleAlwaysHidden.last else {
+            return .overflow(.pushOutAlwaysHidden)
+        }
+        return .overflow(.cutoffLeftOf(leftmostVisibleAH.windowID))
+    }
+
+    /// Returns `true` when displaying the `.line` divider between Always Hidden and Hidden in `.expandedAll` would
+    /// crowd Hidden or Always Hidden icons past the usable left edge.
+    public static func shouldUseCompactSeparatorsInEditor(
+        stableLayout: BarLayout,
+        items: [BarItem],
+        controls: BarControlIDs,
+        display: DisplayGeometry,
+        lineWidth: CGFloat = 8,
+        zeroWidth: CGFloat = 1,
+        notchKeepOutMargin: CGFloat = 20,
+        nonNotchedMenuMargin: CGFloat = 320
+    ) -> Bool {
+        planEditorSeparators(
+            stableLayout: stableLayout,
+            items: items,
+            controls: controls,
+            display: display,
+            lineWidth: lineWidth,
+            zeroWidth: zeroWidth,
+            notchKeepOutMargin: notchKeepOutMargin,
+            nonNotchedMenuMargin: nonNotchedMenuMargin
+        ) != .showAlwaysHiddenDivider
     }
 
     /// Reconciles live editing layout with the last reliable collapsed snapshot so items squeezed behind the notch,

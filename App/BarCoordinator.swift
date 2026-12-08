@@ -44,7 +44,8 @@ final class BarCoordinator {
     @ObservationIgnored var onPresenceChanged: ((Bool) -> Void)?
 
     @ObservationIgnored private var stableLayout: BarLayout = [:]
-    @ObservationIgnored private var useCompactEditorSeparators = false
+    @ObservationIgnored private var editorSeparatorMode: StatusBarHost.EditorSeparatorMode = .line
+    @ObservationIgnored private var pendingEditorPlan: EditorSeparatorPlan = .showAlwaysHiddenDivider
     @ObservationIgnored private var consideredNewIDs: Set<CGWindowID> = []
     @ObservationIgnored private var wedgedAttempts: [CGWindowID: Int] = [:]
     @ObservationIgnored private var commandDragDetector = CommandDragDetector()
@@ -124,6 +125,7 @@ final class BarCoordinator {
             self.spaceObserver = nil
         }
 
+        host.removeOverflowSeparator()
         drag.beginShutdown()
         if !drag.isBusy && !DragEventGate.isPosting {
             flushPendingMemorySynchronously()
@@ -222,8 +224,10 @@ final class BarCoordinator {
             pendingDropIDs.subtract(cancelledIDs)
         }
 
+        host.removeOverflowSeparator()
         guard state.isEditingLayout else { return }
-        useCompactEditorSeparators = false
+        editorSeparatorMode = .line
+        pendingEditorPlan = .showAlwaysHiddenDivider
         state.endEditing(restoring: target)
         snapshotter.clear()
         AppIconCache.shared.clear()
@@ -276,6 +280,7 @@ final class BarCoordinator {
 
     private func enterActiveEditing(generation: Int) async {
         guard isEditorSessionRequested, editorGeneration == generation else { return }
+        host.removeOverflowSeparator()
         if state.expansion != .collapsed {
             state.setExpansion(.collapsed)
             applyCurrentExpansion()
@@ -286,7 +291,7 @@ final class BarCoordinator {
         guard isEditorSessionRequested, editorGeneration == generation else { return }
         captureStableLayoutIfReliable()
         state.beginEditing()
-        applyCurrentExpansion()
+        await applyEditorSeparatorPlan(pendingEditorPlan, generation: generation)
         await settleAndRefresh()
         guard isEditorSessionRequested, editorGeneration == generation else { return }
         updateDisplayLayout()
@@ -772,7 +777,7 @@ final class BarCoordinator {
             state.expansion,
             unsafeSeparators: unsafe,
             controlIDs: controls,
-            compactEditorSeparators: useCompactEditorSeparators
+            editorSeparatorMode: editorSeparatorMode
         )
     }
 
@@ -795,21 +800,95 @@ final class BarCoordinator {
         guard let display = scanner.activeDisplay, let controls = currentControls() else { return }
         if LayoutPlanner.isReliableSnapshot(items: scanner.items, controls: controls, displayBounds: display.frame) {
             stableLayout = SectionPartitioner.partition(scanner.items, controls: controls)
-            useCompactEditorSeparators = LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+            pendingEditorPlan = LayoutPlanner.planEditorSeparators(
                 stableLayout: stableLayout, items: scanner.items, controls: controls, display: display
             )
         }
     }
 
+    private func applyEditorSeparatorPlan(_ plan: EditorSeparatorPlan, generation: Int) async {
+        guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout else { return }
+        switch plan {
+        case .showAlwaysHiddenDivider:
+            host.removeOverflowSeparator()
+            editorSeparatorMode = .line
+            applyCurrentExpansion()
+        case .compactAllFit:
+            host.removeOverflowSeparator()
+            editorSeparatorMode = .compact
+            applyCurrentExpansion()
+        case .overflow(.pushOutAlwaysHidden):
+            host.removeOverflowSeparator()
+            editorSeparatorMode = .pushOutAlwaysHidden
+            applyCurrentExpansion()
+        case .overflow(.pushOutHiddenAndAlwaysHidden):
+            host.removeOverflowSeparator()
+            editorSeparatorMode = .pushOutAll
+            applyCurrentExpansion()
+        case .overflow(.cutoffLeftOf(let anchorWindowID)):
+            host.installOverflowSeparator()
+            await settleAndRefresh()
+            guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout,
+                  let display = scanner.activeDisplay,
+                  let overflowID = currentControls()?.overflowSeparator else {
+                host.removeOverflowSeparator()
+                if isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout {
+                    editorSeparatorMode = fallbackModeForCutoff(anchorWindowID: anchorWindowID)
+                    applyCurrentExpansion()
+                }
+                return
+            }
+
+            let frames = Dictionary(scanner.items.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a })
+            var positioned = DragSynthesizer.isSatisfied(
+                itemID: overflowID, destination: .leftOf(anchorWindowID), frames: frames
+            )
+            if !positioned {
+                do {
+                    try await drag.runTransaction {
+                        try await self.drag.move(
+                            overflowID, to: .leftOf(anchorWindowID),
+                            displayBounds: display.frame, maxAttempts: 1
+                        )
+                    }
+                    positioned = true
+                } catch {
+                    Log.bar.notice("overflow cutoff placement skipped: \(error, privacy: .public)")
+                }
+            }
+
+            guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout else {
+                host.removeOverflowSeparator()
+                applyCurrentExpansion()
+                return
+            }
+
+            if positioned {
+                host.expandOverflowSeparator()
+                editorSeparatorMode = .compact
+                applyCurrentExpansion()
+            } else {
+                host.removeOverflowSeparator()
+                editorSeparatorMode = fallbackModeForCutoff(anchorWindowID: anchorWindowID)
+                applyCurrentExpansion()
+            }
+        }
+    }
+
+    private func fallbackModeForCutoff(anchorWindowID: CGWindowID) -> StatusBarHost.EditorSeparatorMode {
+        let inAlwaysHidden = stableLayout[.alwaysHidden, default: []].contains { $0.windowID == anchorWindowID }
+        return inAlwaysHidden ? .pushOutAlwaysHidden : .compact
+    }
+
     /// One-way fallback during an active Layout editing session: if dynamic menu bar content (such as a lyrics item)
-    /// widens so `.line` separators begin squeezing Hidden/Always Hidden icons or separators off screen, switch to
-    /// 1 pt `.zero` separators immediately without oscillating back.
+    /// widens so the divider line begins crowding icons or separators off screen, switch immediately to zero divider
+    /// lines (`.compact`) without oscillating back.
     private func compactEditorSeparatorsIfCrowded(generation: Int) async {
         guard isEditorSessionRequested, editorGeneration == generation,
-              state.isEditingLayout, !useCompactEditorSeparators,
+              state.isEditingLayout, editorSeparatorMode == .line,
               obscuredCount > 0 || !areControlsOnScreenInEditor() else { return }
-        useCompactEditorSeparators = true
-        host.applyExpansion(.expandedAll, compactEditorSeparators: true)
+        editorSeparatorMode = .compact
+        applyCurrentExpansion()
         await settleAndRefresh()
         guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout else { return }
         updateDisplayLayout()
@@ -863,7 +942,8 @@ final class BarCoordinator {
                 runningPIDs: runningPIDs, aliveUnownedWindowIDs: aliveUnowned
             )
             let obscured = LayoutPlanner.offscreenEditorItemIDs(
-                in: displayLayout, items: scanner.items, controls: controls, displayBounds: display.frame
+                in: displayLayout, items: scanner.items, controls: controls,
+                displayBounds: display.frame, isEditingLayout: state.isEditingLayout
             )
             obscuredIDs = obscured
             obscuredCount = obscured.count
@@ -883,7 +963,8 @@ final class BarCoordinator {
             }
             displayLayout = fallback
             let obscured = LayoutPlanner.offscreenEditorItemIDs(
-                in: displayLayout, items: scanner.items, controls: nil, displayBounds: display.frame
+                in: displayLayout, items: scanner.items, controls: nil,
+                displayBounds: display.frame, isEditingLayout: state.isEditingLayout
             )
             obscuredIDs = obscured
             obscuredCount = obscured.count
@@ -936,10 +1017,14 @@ final class BarCoordinator {
                 continue
             }
 
-            let needCollapse = obscuredCount > 0
+            let needCollapse = host.hasOverflowSeparator
+                || editorSeparatorMode == .pushOutAlwaysHidden
+                || editorSeparatorMode == .pushOutAll
+                || obscuredCount > 0
                 || obscuredIDs.contains(next.item.windowID)
                 || !areControlsOnScreenInEditor()
             if needCollapse {
+                host.removeOverflowSeparator()
                 host.applyExpansion(.collapsed)
                 await settleAndRefresh()
                 guard next.generation == editorGeneration, state.isEditingLayout else {
@@ -955,7 +1040,7 @@ final class BarCoordinator {
                       in: displayLayout, controls: activeControls
                   ) else {
                 if needCollapse, next.generation == editorGeneration, state.isEditingLayout {
-                    host.applyExpansion(.expandedAll, compactEditorSeparators: useCompactEditorSeparators)
+                    await applyEditorSeparatorPlan(pendingEditorPlan, generation: next.generation)
                     await settleAndRefresh()
                     updateDisplayLayout()
                 }
@@ -973,6 +1058,7 @@ final class BarCoordinator {
                 dropSucceeded = true
             } catch {
                 if !needCollapse, next.generation == editorGeneration, state.isEditingLayout {
+                    host.removeOverflowSeparator()
                     host.applyExpansion(.collapsed)
                     await settleAndRefresh()
                     if next.generation == editorGeneration, state.isEditingLayout,
@@ -1005,12 +1091,14 @@ final class BarCoordinator {
 
             // If editing ended while the drag was in flight, restore current state (never hardcode `.collapsed`).
             guard next.generation == editorGeneration, state.isEditingLayout else {
+                host.removeOverflowSeparator()
                 applyCurrentExpansion()
                 await settleAndRefresh()
                 break
             }
 
             // Record ground truth from a collapsed snapshot only when the drag actually succeeded and is confirmed.
+            host.removeOverflowSeparator()
             host.applyExpansion(.collapsed)
             await settleAndRefresh()
 
@@ -1019,7 +1107,7 @@ final class BarCoordinator {
                LayoutPlanner.isReliableSnapshot(items: scanner.items, controls: freshControls, displayBounds: freshDisplay.frame) {
                 let freshLayout = SectionPartitioner.partition(scanner.items, controls: freshControls)
                 stableLayout = freshLayout
-                useCompactEditorSeparators = LayoutPlanner.shouldUseCompactSeparatorsInEditor(
+                pendingEditorPlan = LayoutPlanner.planEditorSeparators(
                     stableLayout: freshLayout, items: scanner.items, controls: freshControls, display: freshDisplay
                 )
                 if dropSucceeded,
@@ -1029,9 +1117,10 @@ final class BarCoordinator {
             }
 
             if next.generation == editorGeneration, state.isEditingLayout {
-                host.applyExpansion(.expandedAll, compactEditorSeparators: useCompactEditorSeparators)
+                await applyEditorSeparatorPlan(pendingEditorPlan, generation: next.generation)
                 await settleAndRefresh()
                 guard next.generation == editorGeneration, state.isEditingLayout else {
+                    host.removeOverflowSeparator()
                     applyCurrentExpansion()
                     break
                 }
@@ -1039,6 +1128,7 @@ final class BarCoordinator {
                 await compactEditorSeparatorsIfCrowded(generation: next.generation)
                 await refreshSnapshotsIfPermitted()
             } else {
+                host.removeOverflowSeparator()
                 applyCurrentExpansion()
                 break
             }
@@ -1057,11 +1147,11 @@ final class BarCoordinator {
         case .pushedOffScreenLeft(let unsafe):
             Log.bar.notice("FlexBar icon pushed off screen left; narrowing unsafe separator(s)")
             host.applyExpansion(
-            state.expansion,
-            unsafeSeparators: unsafe,
-            controlIDs: controls,
-            compactEditorSeparators: useCompactEditorSeparators
-        )
+                state.expansion,
+                unsafeSeparators: unsafe,
+                controlIDs: controls,
+                editorSeparatorMode: editorSeparatorMode
+            )
             await settleAndRefresh()
             return true
         case .obscuredBehindNotch:
