@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wlyraye/flexbar/releases/latest"><img src="https://img.shields.io/github/v/release/wlyraye/flexbar?label=download&color=0969da" alt="Download latest release" /></a>
+  <a href="https://github.com/wlyraye/flexbar/releases/latest"><img src="https://img.shields.io/badge/download-v0.1.4-0969da" alt="Download latest release" /></a>
   <img src="https://img.shields.io/badge/macOS-26-000000" alt="macOS 26" />
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/wlyraye/flexbar?color=4c1" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c1" alt="License" /></a>
 </p>
 
 ## Features
