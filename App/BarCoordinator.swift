@@ -63,7 +63,7 @@ final class BarCoordinator {
     @ObservationIgnored private var editorLifecycleTask: Task<Void, Never>?
     @ObservationIgnored private var editorRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var errorDismissTask: Task<Void, Never>?
-    @ObservationIgnored private var editorGeneration = 0
+    private(set) var editorGeneration = 0
     @ObservationIgnored private var enteringGeneration: Int?
     @ObservationIgnored private var isEditorSessionRequested = false
     @ObservationIgnored private var dropQueue: [(item: BarItem, section: BarSection, index: Int, generation: Int)] = []
@@ -226,11 +226,8 @@ final class BarCoordinator {
         isEditorRetrying = false
 
         // Discard unstarted queued drops so they cannot execute or mutate expansion after leaving Layout.
-        if !dropQueue.isEmpty {
-            let cancelledIDs = Set(dropQueue.map(\.item.windowID))
-            dropQueue.removeAll()
-            pendingDropIDs.subtract(cancelledIDs)
-        }
+        dropQueue.removeAll()
+        pendingDropIDs.removeAll()
 
         host.removeOverflowSeparator()
         snapshotter.clear()
@@ -271,19 +268,13 @@ final class BarCoordinator {
         }
     }
 
-    func enqueueDrop(windowID: CGWindowID, to section: BarSection, at index: Int) {
+    func enqueueDrop(windowID: CGWindowID, to section: BarSection, at index: Int, generation: Int) {
+        guard isActiveEditor(generation) else { return }
         let item = BarSection.allCases
             .flatMap { displayLayout[$0, default: []] }
             .first(where: { $0.windowID == windowID })
-            ?? scanner.items.first(where: { $0.windowID == windowID })
-        guard let item else { return }
-        enqueueDrop(item: item, to: section, at: index)
-    }
-
-    func enqueueDrop(item: BarItem, to section: BarSection, at index: Int) {
-        guard isEditorSessionRequested, state.isEditingLayout else { return }
-        pendingDropIDs.insert(item.windowID)
-        dropQueue.append((item, section, index, editorGeneration))
+        guard let item, item.isMovable, pendingDropIDs.insert(windowID).inserted else { return }
+        dropQueue.append((item, section, index, generation))
         guard !isArrangingDrop else { return }
         Task { @MainActor in await drainDropQueue() }
     }
@@ -385,7 +376,7 @@ final class BarCoordinator {
         }
 
         // Never cancel an actively running sweep (which would abort in-flight synthetic drags mid-settle and loop).
-        if isSweepRunning || drag.isBusy {
+        if isSweepRunning {
             if let existing = pendingSweepDelay {
                 pendingSweepDelay = min(existing, wait)
             } else {
@@ -417,7 +408,12 @@ final class BarCoordinator {
     }
 
     private func runArrangementSweep() async {
-        guard isSupportedOS, !isSweepRunning, !drag.isBusy, !drag.isShuttingDown, !host.isRecreatingControls else { return }
+        guard isSupportedOS, !isSweepRunning, !drag.isShuttingDown, !host.isRecreatingControls else { return }
+        // An editor transaction has no sweep completion handler to drain pendingSweepDelay.
+        if drag.isBusy {
+            if !state.isEditingLayout { scheduleArrangementSweep(delay: .milliseconds(300)) }
+            return
+        }
         if let until = spaceChangeCooldownUntil, ContinuousClock.now < until {
             scheduleArrangementSweep(delay: (until - ContinuousClock.now) + .milliseconds(100))
             return
@@ -866,14 +862,13 @@ final class BarCoordinator {
         case .overflow(.cutoffLeftOf(let anchorWindowID)):
             host.installOverflowSeparator()
             await settleAndRefresh()
-            guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout,
-                  let display = scanner.activeDisplay,
+            // The outgoing session already removed its separator. Never remove a newer session's cutoff.
+            guard editorGeneration == generation, state.isEditingLayout else { return }
+            guard let display = scanner.activeDisplay,
                   let overflowID = currentControls()?.overflowSeparator else {
                 host.removeOverflowSeparator()
-                if isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout {
-                    editorSeparatorMode = fallbackModeForCutoff(anchorWindowID: anchorWindowID)
-                    applyCurrentExpansion()
-                }
+                editorSeparatorMode = fallbackModeForCutoff(anchorWindowID: anchorWindowID)
+                applyCurrentExpansion()
                 return
             }
 
@@ -896,11 +891,7 @@ final class BarCoordinator {
                 }
             }
 
-            guard isEditorSessionRequested, editorGeneration == generation, state.isEditingLayout else {
-                host.removeOverflowSeparator()
-                applyCurrentExpansion()
-                return
-            }
+            guard editorGeneration == generation, state.isEditingLayout else { return }
 
             if positioned {
                 host.expandOverflowSeparator()
@@ -1044,7 +1035,7 @@ final class BarCoordinator {
 
         while !dropQueue.isEmpty {
             let next = dropQueue.removeFirst()
-            defer { pendingDropIDs.remove(next.item.windowID) }
+            defer { if next.generation == editorGeneration { pendingDropIDs.remove(next.item.windowID) } }
 
             guard isActiveEditor(next.generation) else { continue }
             guard scanner.activeDisplay != nil else { continue }
@@ -1067,10 +1058,7 @@ final class BarCoordinator {
                 host.removeOverflowSeparator()
                 host.applyExpansion(.collapsed)
                 await settleAndRefresh()
-                guard next.generation == editorGeneration, state.isEditingLayout else {
-                    applyCurrentExpansion()
-                    continue
-                }
+                guard next.generation == editorGeneration, state.isEditingLayout else { continue }
             }
 
             guard let activeDisplay = scanner.activeDisplay,
@@ -1082,6 +1070,7 @@ final class BarCoordinator {
                 if needCollapse, next.generation == editorGeneration, state.isEditingLayout {
                     await applyEditorSeparatorPlan(pendingEditorPlan, generation: next.generation)
                     await settleAndRefresh()
+                    guard next.generation == editorGeneration, state.isEditingLayout else { continue }
                     updateDisplayLayout()
                 }
                 continue
@@ -1131,18 +1120,14 @@ final class BarCoordinator {
                 }
             }
 
-            // If editing ended while the drag was in flight, restore current state (never hardcode `.collapsed`).
-            guard next.generation == editorGeneration, state.isEditingLayout else {
-                host.removeOverflowSeparator()
-                applyCurrentExpansion()
-                await settleAndRefresh()
-                break
-            }
+            // endEditingLayout owns cleanup. An older drop must not modify a newly opened Layout session.
+            guard next.generation == editorGeneration, state.isEditingLayout else { continue }
 
             // Record ground truth from a collapsed snapshot only when the drag actually succeeded and is confirmed.
             host.removeOverflowSeparator()
             host.applyExpansion(.collapsed)
             await settleAndRefresh()
+            guard next.generation == editorGeneration, state.isEditingLayout else { continue }
 
             if let freshDisplay = scanner.activeDisplay,
                let freshControls = currentControls(),
@@ -1158,22 +1143,12 @@ final class BarCoordinator {
                 }
             }
 
-            if next.generation == editorGeneration, state.isEditingLayout {
-                await applyEditorSeparatorPlan(pendingEditorPlan, generation: next.generation)
-                await settleAndRefresh()
-                guard next.generation == editorGeneration, state.isEditingLayout else {
-                    host.removeOverflowSeparator()
-                    applyCurrentExpansion()
-                    break
-                }
-                updateDisplayLayout()
-                await compactEditorSeparatorsIfCrowded(generation: next.generation)
-                await refreshSnapshotsIfPermitted(generation: next.generation)
-            } else {
-                host.removeOverflowSeparator()
-                applyCurrentExpansion()
-                break
-            }
+            await applyEditorSeparatorPlan(pendingEditorPlan, generation: next.generation)
+            await settleAndRefresh()
+            guard next.generation == editorGeneration, state.isEditingLayout else { continue }
+            updateDisplayLayout()
+            await compactEditorSeparatorsIfCrowded(generation: next.generation)
+            await refreshSnapshotsIfPermitted(generation: next.generation)
         }
     }
 

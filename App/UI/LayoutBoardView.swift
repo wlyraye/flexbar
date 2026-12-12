@@ -94,8 +94,8 @@ struct LayoutBoardView: View {
                     coordinator: coordinator,
                     fallbackLabels: labels,
                     drag: $drag,
-                    onDrop: { id, index in
-                        coordinator.enqueueDrop(windowID: id, to: section, at: index)
+                    onDrop: { [generation = coordinator.editorGeneration] id, index in
+                        coordinator.enqueueDrop(windowID: id, to: section, at: index, generation: generation)
                     }
                 )
             }
