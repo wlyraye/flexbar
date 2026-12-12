@@ -164,6 +164,20 @@ import Testing
         let fresh = IconSnapshotter(cacheDirectory: dir)
         await fresh.loadCacheIfNeeded()
         #expect(fresh.snapshot(for: relaunched) != nil)
+
+        // A crash during a previous write may have left a second copy in the staging directory.
+        let staging = IconSnapshotter.stagingDirectory(for: dir)
+        try FileManager.default.copyItem(at: dir, to: staging)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let beforeRevocation = fresh.currentGeneration
+        fresh.purgeAll()
+        #expect(fresh.snapshot(for: relaunched) == nil)
+        #expect(!fresh.storeSnapshot(captured, for: 999, cacheKey: key, expectedGeneration: beforeRevocation))
+        let afterRevocation = IconSnapshotter(cacheDirectory: dir)
+        await afterRevocation.loadCacheIfNeeded() // serialized behind the purge
+        #expect(afterRevocation.cachedByIdentity.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
     }
 
     @Test func appLanguageParsesAndRoundTripsPersistentDomainOverride() {

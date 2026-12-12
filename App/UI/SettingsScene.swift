@@ -248,6 +248,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         editorStopTask = nil
 
         guard tab == .layout else {
+            // Layout's visual fade may finish later, but capture stops at tab selection.
+            coordinator.snapshotter.cancelInFlight()
             guard tabs.lastTransitionDuration > 0 else {
                 coordinator.endEditingLayout(restoring: .collapsed)
                 return

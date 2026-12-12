@@ -194,6 +194,7 @@ public final class IconSnapshotter {
     @ObservationIgnored private let cacheDirectory: URL?
     @ObservationIgnored private var hasLoadedCache = false
     @ObservationIgnored private var isDiskCachePurged = false
+    @ObservationIgnored private var purgeCount: UInt64 = 0
 
     /// Cached entries not refreshed for this long are dropped on load.
     nonisolated static let cacheMaxAge: TimeInterval = 30 * 24 * 3600
@@ -270,13 +271,18 @@ public final class IconSnapshotter {
     /// Drops every preview, in memory and on disk (used when Screen Recording access is not available).
     public func purgeAll() {
         clear()
+        purgeCount &+= 1
         hasLoadedCache = true
         cachedByIdentity.removeAll()
         capturedAt.removeAll()
         guard let dir = cacheDirectory, !isDiskCachePurged else { return }
         isDiskCachePurged = true
         Self.ioQueue.async {
-            try? FileManager.default.removeItem(at: dir)
+            for url in [dir, Self.stagingDirectory(for: dir)] {
+                do { try FileManager.default.removeItem(at: url) }
+                catch CocoaError.fileNoSuchFile { continue }
+                catch { Log.snapshot.error("could not remove icon previews: \(error, privacy: .private)") }
+            }
         }
     }
 
@@ -285,11 +291,12 @@ public final class IconSnapshotter {
         guard !hasLoadedCache else { return }
         hasLoadedCache = true
         guard let dir = cacheDirectory else { return }
+        let beforeLoad = purgeCount
         let loaded = await withCheckedContinuation { (cont: CheckedContinuation<[PersistedPreview], Never>) in
             Self.ioQueue.async { cont.resume(returning: Self.readCache(from: dir)) }
         }
         // A purge (Screen Recording unavailable) while the cache was loading wins over the stale disk contents.
-        guard !isDiskCachePurged else { return }
+        guard purgeCount == beforeLoad else { return }
         for entry in loaded where cachedByIdentity[entry.key] == nil {
             cachedByIdentity[entry.key] = Self.makeCapturedIcon(from: entry.image, size: entry.size)
             capturedAt[entry.key] = entry.capturedAt
@@ -450,10 +457,14 @@ public final class IconSnapshotter {
         }
     }
 
+    nonisolated static func stagingDirectory(for dir: URL) -> URL {
+        dir.deletingLastPathComponent()
+            .appendingPathComponent(dir.lastPathComponent + ".staging", isDirectory: true)
+    }
+
     nonisolated static func writeCache(_ entries: [PersistedPreview], to dir: URL) {
         let fm = FileManager.default
-        let staging = dir.deletingLastPathComponent()
-            .appendingPathComponent(dir.lastPathComponent + ".staging", isDirectory: true)
+        let staging = stagingDirectory(for: dir)
         do {
             try? fm.removeItem(at: staging)
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)

@@ -97,7 +97,12 @@ public enum RelaunchTarget: Equatable, Sendable {
 @Observable
 public final class PermissionCenter {
     public private(set) var accessibilityGranted: Bool
-    public private(set) var screenRecordingGranted: Bool
+    public private(set) var screenRecordingGranted: Bool {
+        didSet {
+            if oldValue && !screenRecordingGranted { onScreenRecordingRevoked?() }
+        }
+    }
+    @ObservationIgnored public var onScreenRecordingRevoked: (() -> Void)?
     public private(set) var screenRecordingRequestedThisRun = false
     public private(set) var isSupportedOS: Bool
 
@@ -121,7 +126,12 @@ public final class PermissionCenter {
 
     public func refresh() {
         accessibilityGranted = AXIsProcessTrusted()
-        screenRecordingGranted = CGPreflightScreenCaptureAccess()
+        refreshScreenRecording()
+    }
+
+    public func refreshScreenRecording() {
+        let granted = CGPreflightScreenCaptureAccess()
+        if granted != screenRecordingGranted { screenRecordingGranted = granted }
     }
 
     public func requestAccessibility() {

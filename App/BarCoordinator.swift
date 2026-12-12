@@ -64,6 +64,7 @@ final class BarCoordinator {
     @ObservationIgnored private var editorRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var errorDismissTask: Task<Void, Never>?
     @ObservationIgnored private var editorGeneration = 0
+    @ObservationIgnored private var enteringGeneration: Int?
     @ObservationIgnored private var isEditorSessionRequested = false
     @ObservationIgnored private var dropQueue: [(item: BarItem, section: BarSection, index: Int, generation: Int)] = []
     @ObservationIgnored private var lastDisplaySignature = DisplaySignature.current()
@@ -92,14 +93,20 @@ final class BarCoordinator {
     }
 
     func start() {
+        if !permissions.screenRecordingGranted {
+            snapshotter.purgeAll()
+        }
         guard isSupportedOS else {
             host.installNoticeOnly()
             return
         }
         host.installManaged()
         installRuntimeMonitors()
-        Task { @MainActor in
-            await snapshotter.loadCacheIfNeeded()
+        if permissions.capabilities.canCapturePreviews {
+            Task { @MainActor in
+                await snapshotter.loadCacheIfNeeded()
+                permissions.refreshScreenRecording()
+            }
         }
         Task { @MainActor in
             await settleAndRefresh()
@@ -109,6 +116,7 @@ final class BarCoordinator {
 
     /// Shuts down drag synthesis first, then flushes pending user-drag memory once no drag is in flight.
     func prepareForTermination() -> Bool {
+        snapshotter.cancelInFlight()
         sweepTask?.cancel()
         sweepTask = nil
         pendingSweepDelay = nil
@@ -225,12 +233,12 @@ final class BarCoordinator {
         }
 
         host.removeOverflowSeparator()
+        snapshotter.clear()
+        AppIconCache.shared.clear()
         guard state.isEditingLayout else { return }
         editorSeparatorMode = .line
         pendingEditorPlan = .showAlwaysHiddenDivider
         state.endEditing(restoring: target)
-        snapshotter.clear()
-        AppIconCache.shared.clear()
         applyCurrentExpansion()
         Task { @MainActor in
             await settleAndRefresh()
@@ -241,23 +249,25 @@ final class BarCoordinator {
     }
 
     func refreshEditorNow() {
-        guard isSupportedOS else { return }
+        guard isSupportedOS, isEditorSessionRequested else { return }
+        let generation = editorGeneration
         Task { @MainActor in
+            guard generation == editorGeneration, enteringGeneration != generation else { return }
             permissions.refresh()
             if !permissions.capabilities.canManageItems {
                 editorPhase = .needsPermission
                 return
             }
-            if isEditorSessionRequested && !state.isEditingLayout {
-                let gen = editorGeneration
-                await enterActiveEditing(generation: gen)
+            if !state.isEditingLayout {
+                await enterActiveEditing(generation: generation)
                 return
             }
             isEditorRetrying = editorPhase == .noWindows || editorPhase == .controlsMissing
-            defer { isEditorRetrying = false }
+            defer { if generation == editorGeneration { isEditorRetrying = false } }
             await scanner.refresh(forceOwnershipRead: true)
+            guard isActiveEditor(generation) else { return }
             updateDisplayLayout()
-            await refreshSnapshotsIfPermitted(force: false)
+            await refreshSnapshotsIfPermitted(generation: generation, force: false)
         }
     }
 
@@ -279,7 +289,9 @@ final class BarCoordinator {
     }
 
     private func enterActiveEditing(generation: Int) async {
-        guard isEditorSessionRequested, editorGeneration == generation else { return }
+        guard isEditorSessionRequested, editorGeneration == generation, enteringGeneration != generation else { return }
+        enteringGeneration = generation
+        defer { if enteringGeneration == generation { enteringGeneration = nil } }
         host.removeOverflowSeparator()
         if state.expansion != .collapsed {
             state.setExpansion(.collapsed)
@@ -296,11 +308,13 @@ final class BarCoordinator {
         guard isEditorSessionRequested, editorGeneration == generation else { return }
         updateDisplayLayout()
         await compactEditorSeparatorsIfCrowded(generation: generation)
-        await refreshSnapshotsIfPermitted()
+        await refreshSnapshotsIfPermitted(generation: generation)
         startEditorRefreshLoop(generation: generation)
     }
 
     private func startEditorRefreshLoop(generation: Int) {
+        // A late completion from an old Layout tab must never cancel a newer session's refresh loop.
+        guard isEditorSessionRequested, editorGeneration == generation, !drag.isShuttingDown else { return }
         editorRefreshTask?.cancel()
         editorRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -325,7 +339,7 @@ final class BarCoordinator {
                 guard self.isEditorSessionRequested, self.editorGeneration == generation else { break }
                 self.updateDisplayLayout()
                 await self.compactEditorSeparatorsIfCrowded(generation: generation)
-                await self.refreshSnapshotsIfPermitted(force: false)
+                await self.refreshSnapshotsIfPermitted(generation: generation, force: false)
             }
         }
     }
@@ -618,6 +632,7 @@ final class BarCoordinator {
     // MARK: - Private helpers
 
     private func wireDependencies() {
+        permissions.onScreenRecordingRevoked = { [weak self] in self?.snapshotter.purgeAll() }
         scanner.controlFrames = { [weak self] in self?.host.controlFrames }
         scanner.onScanCompleted = { [weak self] changed in
             guard let self, changed, !self.drag.isBusy, self.state.allowsBackgroundArrangement else { return }
@@ -697,6 +712,10 @@ final class BarCoordinator {
         watchdogTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.state.presence.isAway else { return }
+                // Settings may be closed when the user revokes access. Preflight never captures screen content.
+                if self.permissions.screenRecordingGranted, !self.isEditorSessionRequested {
+                    self.permissions.refreshScreenRecording()
+                }
                 self.host.ensureIconVisibleFlag()
                 guard !self.drag.isBusy, !self.isSweepRunning, !self.state.isEditingLayout,
                       !self.isInSpaceChangeCooldown else { return }
@@ -789,7 +808,7 @@ final class BarCoordinator {
         let deadline = start + .milliseconds(450)
 
         while ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
             let snap = scanner.quickSnapshot()
             let current = Dictionary(snap.items.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a })
             if checker.observe(current, elapsed: ContinuousClock.now - start) { break }
@@ -979,8 +998,9 @@ final class BarCoordinator {
         }
     }
 
-    private func refreshSnapshotsIfPermitted(force: Bool = true) async {
-        guard state.isEditingLayout, let display = scanner.activeDisplay else { return }
+    private func refreshSnapshotsIfPermitted(generation: Int, force: Bool = true) async {
+        guard isActiveEditor(generation), !Task.isCancelled, editorPhase == .ready,
+              let display = scanner.activeDisplay else { return }
         guard permissions.capabilities.canCapturePreviews else {
             // Never keep (or show) captured previews without Screen Recording access.
             snapshotter.purgeAll()
@@ -1001,6 +1021,7 @@ final class BarCoordinator {
 
     private func isActiveEditor(_ generation: Int) -> Bool {
         isEditorSessionRequested && editorGeneration == generation && state.isEditingLayout
+            && preferences.selectedSettingsTab == SettingsTab.layout.rawValue
             && !state.presence.isAway && permissions.capabilities.canManageItems && !drag.isShuttingDown
     }
 
@@ -1135,7 +1156,7 @@ final class BarCoordinator {
                 }
                 updateDisplayLayout()
                 await compactEditorSeparatorsIfCrowded(generation: next.generation)
-                await refreshSnapshotsIfPermitted()
+                await refreshSnapshotsIfPermitted(generation: next.generation)
             } else {
                 host.removeOverflowSeparator()
                 applyCurrentExpansion()
