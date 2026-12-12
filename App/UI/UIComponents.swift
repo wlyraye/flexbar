@@ -322,6 +322,7 @@ struct ItemGlyph: View {
     let image: CGImage?
     var template: CGImage?
     let appIcon: NSImage?
+    var monogram: String?
     var appIconSize: CGFloat = 20
     var imageSize: CGSize?
     var label: String?
@@ -342,7 +343,7 @@ struct ItemGlyph: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: size.width, height: size.height)
-        } else if symbol != nil || appIcon != nil {
+        } else if symbol != nil || monogram != nil || appIcon != nil {
             if let label, size.width >= ItemFallbackAppearance.minLabelWidth {
                 HStack(spacing: 3) {
                     fallbackIcon(size: 15)
@@ -378,6 +379,13 @@ struct ItemGlyph: View {
         if let symbol {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.8, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: size, height: size)
+        } else if let monogram {
+            Text(verbatim: monogram)
+                .font(.system(size: size * 0.65, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(.primary)
                 .frame(width: size, height: size)
         } else if let appIcon {

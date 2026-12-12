@@ -294,6 +294,29 @@ import Testing
         #expect(reconciled[.alwaysHidden]?.isEmpty == true)
     }
 
+    @Test func overflowSeparatorDoesNotEraseSqueezedPreviewSize() throws {
+        let original = BarItem(windowID: 10, frame: CGRect(x: -300, y: 0, width: 32, height: 33), isOnScreen: false)
+        let squeezed = BarItem(windowID: 10, frame: CGRect(x: -300, y: 0, width: 0, height: 33), isOnScreen: true)
+        let ah = BarItem(windowID: 102, frame: CGRect(x: -240, y: 0, width: 1200, height: 33))
+        let h = BarItem(windowID: 101, frame: CGRect(x: 960, y: 0, width: 1, height: 33))
+        let icon = BarItem(windowID: 100, frame: CGRect(x: 961, y: 0, width: 38, height: 33))
+        let items = [squeezed, ah, h, icon]
+        let layout = LayoutPlanner.reconcile(
+            live: SectionPartitioner.partition(items, controls: controls), previous: [.alwaysHidden: [original]],
+            items: items, controls: controls, displayBounds: display
+        )
+        let tile = try #require(layout[.alwaysHidden]?.first)
+        #expect(tile.frame.size == original.frame.size)
+        #expect(!tile.isOnScreen)
+    }
+
+    @Test func monochromeFallbackUsesShortLocalizedInitials() {
+        #expect(ItemFallbackAppearance.monogram(for: " Google Drive ") == "GD")
+        #expect(ItemFallbackAppearance.monogram(for: "Clash-Verge Rev") == "CV")
+        #expect(ItemFallbackAppearance.monogram(for: "日历") == "日")
+        #expect(ItemFallbackAppearance.monogram(for: "  ") == nil)
+    }
+
     @Test func insertionIndexAndDropResolutionClampBeforeImmovables() {
         #expect(LayoutPlanner.insertionIndex(dropX: 50, tileMidXs: [20, 60, 100]) == 1)
         #expect(LayoutPlanner.insertionIndex(dropX: 90, tileMidXs: [20, 60, 100], draggedIndex: 0) == 1)

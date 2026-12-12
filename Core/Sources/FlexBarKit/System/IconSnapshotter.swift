@@ -191,6 +191,14 @@ public final class IconSnapshotter {
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var capturedAt: [String: Date] = [:]
     @ObservationIgnored private var lastFullCapture: ContinuousClock.Instant?
+    @ObservationIgnored private var missed: [CGWindowID: MissedPreview] = [:]
+    @ObservationIgnored private var snapshotKeys: [CGWindowID: String] = [:]
+
+    private struct MissedPreview {
+        let size: CGSize
+        let onScreen: Bool
+        let retryAfter: ContinuousClock.Instant
+    }
     @ObservationIgnored private let cacheDirectory: URL?
     @ObservationIgnored private var hasLoadedCache = false
     @ObservationIgnored private var isDiskCachePurged = false
@@ -232,9 +240,12 @@ public final class IconSnapshotter {
     /// Best available preview for `item`: this run's capture of the live window, else a persistent cached preview of
     /// the same identity with a compatible size.
     public func snapshot(for item: BarItem) -> CapturedIcon? {
-        if let fresh = snapshots[item.windowID] { return fresh }
-        guard let key = Self.cacheKey(for: item), let cached = cachedByIdentity[key],
-              Self.isCompatible(cached: cached.size, live: item.frame.size) else { return nil }
+        if let fresh = liveSnapshot(for: item) { return fresh }
+        guard let key = Self.cacheKey(for: item), let cached = cachedByIdentity[key] else { return nil }
+        if Self.isCompatible(cached: cached.size, live: item.frame.size) { return cached }
+        // The same status item can be stranded off screen after switching between a notched Mac
+        // and an external display with a shorter menu bar. Keep its glyph until it is visible again.
+        guard !item.isOnScreen, abs(cached.size.width - item.frame.width) <= Self.widthTolerance else { return nil }
         return cached
     }
 
@@ -243,15 +254,33 @@ public final class IconSnapshotter {
         return abs(cached.width - live.width) <= widthTolerance && abs(cached.height - live.height) <= heightTolerance
     }
 
-    /// Whether visible `items` need a capture: some lack a fresh capture of their current size, or the last full pass is stale.
-    public func needsCapture(items: [BarItem]) -> Bool {
-        if let last = lastFullCapture, ContinuousClock.now - last >= Self.fullRefreshInterval { return true }
-        if lastFullCapture == nil { return true }
-        return items.contains { item in
-            guard item.isOnScreen, item.frame.width > 0, item.frame.height > 0 else { return false }
-            guard let fresh = snapshots[item.windowID] else { return true }
+    private func liveSnapshot(for item: BarItem) -> CapturedIcon? {
+        if let key = Self.cacheKey(for: item), let previous = snapshotKeys[item.windowID], key != previous {
+            return nil
+        }
+        return snapshots[item.windowID]
+    }
+
+    private func fullRefreshDue(at now: ContinuousClock.Instant) -> Bool {
+        guard let lastFullCapture else { return true }
+        return now - lastFullCapture >= Self.fullRefreshInterval
+    }
+
+    /// Retry missed windows independently. A window becoming visible or regaining its size bypasses the delay.
+    func captureTargets(_ items: [BarItem], force: Bool = false, now: ContinuousClock.Instant = .now) -> [BarItem] {
+        let full = force || fullRefreshDue(at: now)
+        return items.filter { item in
+            let id = item.windowID
+            if !force, let miss = missed[id], miss.onScreen == item.isOnScreen,
+               miss.size == item.frame.size, now < miss.retryAfter { return false }
+            if !item.isOnScreen || item.frame.isEmpty { return snapshot(for: item) == nil }
+            guard !full, let fresh = liveSnapshot(for: item) else { return true }
             return abs(fresh.size.width - item.frame.width) > 1 || abs(fresh.size.height - item.frame.height) > 1
         }
+    }
+
+    public func needsCapture(items: [BarItem]) -> Bool {
+        !captureTargets(items).isEmpty
     }
 
     // MARK: Lifecycle
@@ -265,6 +294,8 @@ public final class IconSnapshotter {
     public func clear() {
         generation &+= 1
         snapshots.removeAll()
+        snapshotKeys.removeAll()
+        missed.removeAll()
         lastFullCapture = nil
     }
 
@@ -307,6 +338,8 @@ public final class IconSnapshotter {
     func storeSnapshot(_ icon: CapturedIcon, for windowID: CGWindowID, cacheKey: String? = nil,
                        expectedGeneration: UInt64) -> Bool {
         guard generation == expectedGeneration else { return false }
+        missed[windowID] = nil
+        snapshotKeys[windowID] = cacheKey
         snapshots[windowID] = icon
         if let cacheKey {
             cachedByIdentity[cacheKey] = icon
@@ -316,6 +349,8 @@ public final class IconSnapshotter {
     }
 
     func pruneSnapshots(keeping liveIDs: Set<CGWindowID>) {
+        missed = missed.filter { liveIDs.contains($0.key) }
+        snapshotKeys = snapshotKeys.filter { liveIDs.contains($0.key) }
         guard !snapshots.isEmpty else { return }
         let pruned = snapshots.filter { liveIDs.contains($0.key) }
         if pruned.count != snapshots.count {
@@ -325,103 +360,130 @@ public final class IconSnapshotter {
 
     // MARK: Capture
 
-    public func captureOnDemand(items: [BarItem], displayID: CGDirectDisplayID) async {
-        let captureGeneration = generation
-        let liveIDs = Set(items.map(\.windowID))
-        pruneSnapshots(keeping: liveIDs)
+    public func captureOnDemand(items: [BarItem], displayID: CGDirectDisplayID, force: Bool = true) async {
+        guard !Task.isCancelled else { return }
+        pruneSnapshots(keeping: Set(items.map(\.windowID)))
+        let now = ContinuousClock.now
+        let full = force || fullRefreshDue(at: now)
+        let targets = captureTargets(items, force: force, now: now)
+        guard !targets.isEmpty else { return }
 
-        guard CGPreflightScreenCaptureAccess() else {
-            purgeAll()
-            return
-        }
-        let visibleTargets = items.filter { $0.isOnScreen && $0.frame.width > 0 && $0.frame.height > 0 }
-        let offscreenUncached = items.filter {
-            !$0.isOnScreen && $0.frame.width > 0 && $0.frame.height > 0 && snapshot(for: $0) == nil
-        }
-        guard !visibleTargets.isEmpty || !offscreenUncached.isEmpty else { return }
-
+        // A newer edit or display change supersedes older geometry, including an in-flight strip.
+        cancelInFlight()
+        let pass = generation
+        guard canContinue(pass, access: CGPreflightScreenCaptureAccess) else { return }
         let scale = NSScreen.screens.first { $0.displayID == displayID }?.backingScaleFactor
             ?? NSScreen.main?.backingScaleFactor ?? 2.0
-
-        var stored = 0
-        defer {
-            if (stored > 0 || !visibleTargets.isEmpty), generation == captureGeneration {
-                lastFullCapture = ContinuousClock.now
-            }
-            if stored > 0, generation == captureGeneration {
-                persistCache()
-            }
-        }
-
+        let bounds = CGDisplayBounds(displayID)
+        let content: SCShareableContent
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            guard generation == captureGeneration else { return }
-            let scWindows = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
-            let bounds = CGDisplayBounds(displayID)
-            var remainingPerWindow = offscreenUncached
-
-            // Fast path: capture one transparent strip covering all on-screen targets and crop each icon.
-            var capturedStrip = false
-            if !visibleTargets.isEmpty,
-               let display = content.displays.first(where: { $0.displayID == displayID }),
-               let rect = Self.stripRect(covering: visibleTargets.map(\.frame), displayBounds: bounds) {
-                let included = visibleTargets.compactMap { scWindows[$0.windowID] }
-                if !included.isEmpty {
-                    let config = SCStreamConfiguration()
-                    config.sourceRect = rect
-                    config.width = max(1, Int((rect.width * scale).rounded()))
-                    config.height = max(1, Int((rect.height * scale).rounded()))
-                    config.showsCursor = false
-                    config.backgroundColor = .clear
-                    config.ignoreShadowsDisplay = true
-                    let filter = SCContentFilter(display: display, including: included)
-                    let strip = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                    guard generation == captureGeneration else { return }
-                    let origin = CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY)
-                    let imgSize = CGSize(width: strip.width, height: strip.height)
-
-                    for item in visibleTargets {
-                        guard let cropRect = Self.pixelCropRect(of: item.frame, stripOrigin: origin,
-                                                                scale: scale, stripPixelSize: imgSize),
-                              let cropped = Self.detachedCrop(of: strip, to: cropRect),
-                              Self.hasVisiblePixels(cropped) else { continue }
-                        if storeSnapshot(Self.makeCapturedIcon(from: cropped, size: item.frame.size),
-                                         for: item.windowID, cacheKey: Self.cacheKey(for: item),
-                                         expectedGeneration: captureGeneration) {
-                            stored += 1
-                        }
-                    }
-                    capturedStrip = true
-                }
-            }
-            if !capturedStrip {
-                remainingPerWindow = visibleTargets + offscreenUncached
-            }
-
-            // Per-window capture: fallback when strip capture couldn't form a filter, plus best-effort backing-buffer
-            // capture for squeezed-out off-screen items that don't yet have a cached preview.
-            for item in remainingPerWindow {
-                guard generation == captureGeneration else { return }
-                guard let scWin = scWindows[item.windowID] else { continue }
-                let config = SCStreamConfiguration()
-                config.width = max(1, Int((item.frame.width * scale).rounded()))
-                config.height = max(1, Int((item.frame.height * scale).rounded()))
-                config.showsCursor = false
-                config.backgroundColor = .clear
-                config.ignoreShadowsDisplay = true
-                let filter = SCContentFilter(desktopIndependentWindow: scWin)
-                if let rawImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
-                   let img = Self.detachedCopy(of: rawImg),
-                   Self.hasVisiblePixels(img) {
-                    guard storeSnapshot(Self.makeCapturedIcon(from: img, size: item.frame.size),
-                                        for: item.windowID, cacheKey: Self.cacheKey(for: item),
-                                        expectedGeneration: captureGeneration) else { return }
-                    stored += 1
-                }
-            }
+            content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         } catch {
-            Log.snapshot.error("on-demand icon snapshot failed: \(error, privacy: .public)")
+            guard canContinue(pass, access: CGPreflightScreenCaptureAccess) else { return }
+            recordMisses(targets)
+            Log.snapshot.error("could not enumerate menu bar windows: \(error, privacy: .private)")
+            return
         }
+        guard canContinue(pass, access: CGPreflightScreenCaptureAccess) else { return }
+        let windows = Dictionary(
+            content.windows.filter { $0.windowLayer == WindowListParser.statusWindowLayer }.map { ($0.windowID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let display = content.displays.first { $0.displayID == displayID }
+        await captureBatch(targets, frames: windows.mapValues(\.frame), bounds: bounds, scale: scale,
+                           access: CGPreflightScreenCaptureAccess) { ids, rect in
+            guard let display else { return nil }
+            let included = ids.compactMap { windows[$0] }
+            guard !included.isEmpty else { return nil }
+            let config = Self.configuration(size: rect.size, scale: scale)
+            config.sourceRect = rect
+            let filter = SCContentFilter(display: display, including: included)
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } captureWindow: { id, size in
+            guard let window = windows[id] else { return nil }
+            let config = Self.configuration(size: size, scale: scale)
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+        if full, generation == pass, !Task.isCancelled { lastFullCapture = .now }
+    }
+
+    private static func configuration(size: CGSize, scale: CGFloat) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int((size.width * scale).rounded()))
+        config.height = max(1, Int((size.height * scale).rounded()))
+        config.showsCursor = false
+        config.backgroundColor = .clear
+        config.ignoreShadowsDisplay = true
+        config.ignoreShadowsSingleWindow = true
+        return config
+    }
+
+    private func canContinue(_ pass: UInt64, access: () -> Bool) -> Bool {
+        guard pass == generation, !Task.isCancelled else { return false }
+        guard access() else {
+            purgeAll()
+            return false
+        }
+        return true
+    }
+
+    private func recordMisses(_ items: [BarItem]) {
+        let retryAfter = ContinuousClock.now + .seconds(5)
+        for item in items {
+            missed[item.windowID] = MissedPreview(size: item.frame.size, onScreen: item.isOnScreen, retryAfter: retryAfter)
+        }
+    }
+
+    /// Keep ScreenCaptureKit behind two operations so failures, permission changes and partial strips are testable
+    /// without triggering real capture. Only full-size, matching windows may be cropped from a shared strip.
+    func captureBatch(_ targets: [BarItem], frames: [CGWindowID: CGRect], bounds: CGRect, scale: CGFloat,
+                      access: () -> Bool,
+                      captureStrip: ([CGWindowID], CGRect) async throws -> CGImage?,
+                      captureWindow: (CGWindowID, CGSize) async throws -> CGImage?) async {
+        let pass = generation
+        guard canContinue(pass, access: access) else { return }
+        var captured = Set<CGWindowID>()
+        func accept(_ image: CGImage?, for item: BarItem, size: CGSize) {
+            guard let image, Self.hasVisiblePixels(image) else { return }
+            if storeSnapshot(Self.makeCapturedIcon(from: image, size: size), for: item.windowID,
+                             cacheKey: Self.cacheKey(for: item), expectedGeneration: pass) {
+                captured.insert(item.windowID)
+            }
+        }
+
+        let visible = targets.filter { item in
+            item.isOnScreen && !item.frame.isEmpty && bounds.contains(item.frame)
+                && frames[item.windowID] == item.frame
+        }
+        if let rect = Self.stripRect(covering: visible.map(\.frame), displayBounds: bounds),
+           let strip = try? await captureStrip(visible.map(\.windowID), rect) {
+            guard canContinue(pass, access: access) else { return }
+            let origin = CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY)
+            let pixels = CGSize(width: strip.width, height: strip.height)
+            for item in visible {
+                guard let crop = Self.pixelCropRect(of: item.frame, stripOrigin: origin, scale: scale,
+                                                    stripPixelSize: pixels),
+                      crop.width == (item.frame.width * scale).rounded(),
+                      crop.height == (item.frame.height * scale).rounded() else { continue }
+                accept(Self.detachedCrop(of: strip, to: crop), for: item, size: item.frame.size)
+            }
+        }
+
+        // A strip can throw, be missing one glyph, or contain transparent pixels for a crowded item.
+        // Request only the remaining windows, including off-screen backing buffers at their last usable size.
+        for item in targets where !captured.contains(item.windowID) {
+            guard let frame = frames[item.windowID] else { continue }
+            let size = item.frame.isEmpty ? frame.size : item.frame.size
+            guard size.width > 0, size.height > 0 else { continue }
+            guard canContinue(pass, access: access) else { return }
+            let raw = try? await captureWindow(item.windowID, size)
+            guard canContinue(pass, access: access) else { return }
+            accept(raw.flatMap(Self.detachedCopy), for: item, size: size)
+        }
+        guard canContinue(pass, access: access) else { return }
+        recordMisses(targets.filter { !captured.contains($0.windowID) })
+        if !captured.isEmpty { persistCache() }
     }
 
     // MARK: Persistence
@@ -448,9 +510,15 @@ public final class IconSnapshotter {
             .map { key, icon in
                 PersistedPreview(key: key, image: icon.image, size: icon.size, capturedAt: capturedAt[key] ?? now)
             }
+            .filter { now.timeIntervalSince($0.capturedAt) <= Self.cacheMaxAge }
             .sorted { $0.capturedAt > $1.capturedAt }
             .prefix(Self.cacheMaxEntries)
         let snapshot = Array(entries)
+        if snapshot.count < cachedByIdentity.count {
+            let retained = Set(snapshot.map(\.key))
+            cachedByIdentity = cachedByIdentity.filter { retained.contains($0.key) }
+            capturedAt = capturedAt.filter { retained.contains($0.key) }
+        }
         isDiskCachePurged = false
         Self.ioQueue.async {
             Self.writeCache(snapshot, to: dir)
@@ -495,12 +563,13 @@ public final class IconSnapshotter {
         decoder.dateDecodingStrategy = .secondsSince1970
         guard let data = try? Data(contentsOf: dir.appendingPathComponent(indexFileName)),
               let index = try? decoder.decode([IndexEntry].self, from: data) else { return [] }
-        return index.compactMap { entry in
+        return index.prefix(cacheMaxEntries).compactMap { entry in
             guard now.timeIntervalSince(entry.capturedAt) <= cacheMaxAge,
                   entry.width > 0, entry.height > 0,
                   !entry.file.contains("/"),
                   let source = CGImageSourceCreateWithURL(dir.appendingPathComponent(entry.file) as CFURL, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  hasVisiblePixels(image) else { return nil }
             return PersistedPreview(key: entry.key, image: image,
                                     size: CGSize(width: entry.width, height: entry.height),
                                     capturedAt: entry.capturedAt)

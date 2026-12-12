@@ -284,6 +284,7 @@ private struct SectionBand: View {
                         section: section,
                         captured: coordinator.permissions.capabilities.canCapturePreviews
                             ? coordinator.snapshotter.snapshot(for: item) : nil,
+                        previewsEnabled: coordinator.permissions.capabilities.canCapturePreviews,
                         fallbackLabel: fallbackLabels[item.windowID],
                         isPending: coordinator.pendingDropIDs.contains(item.windowID),
                         isObscured: coordinator.obscuredIDs.contains(item.windowID),
@@ -492,6 +493,7 @@ private struct ItemTile: View {
     let item: BarItem
     let section: BarSection
     let captured: CapturedIcon?
+    let previewsEnabled: Bool
     let fallbackLabel: String?
     let isPending: Bool
     let isObscured: Bool
@@ -550,23 +552,18 @@ private struct ItemTile: View {
     private var face: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         return ZStack {
-            ItemGlyph(
-                item: item,
-                image: nil,
-                appIcon: AppIconCache.shared.icon(for: item.bundleID),
-                imageSize: captured?.size,
-                label: fallbackLabel
-            )
-            .opacity(captured == nil ? 1 : 0)
-
-            ItemGlyph(
-                item: item,
-                image: captured?.image,
-                template: captured?.templateImage,
-                appIcon: nil,
-                imageSize: captured?.size
-            )
-            .opacity(captured == nil ? 0 : 1)
+            if let captured {
+                ItemGlyph(item: item, image: captured.image, template: captured.templateImage,
+                          appIcon: nil, imageSize: captured.size)
+            } else {
+                let useMark = previewsEnabled && isObscured
+                ItemGlyph(
+                    item: item, image: nil,
+                    appIcon: useMark ? nil : AppIconCache.shared.icon(for: item.bundleID),
+                    monogram: useMark && item.bundleID != nil ? ItemFallbackAppearance.monogram(for: name) : nil,
+                    label: fallbackLabel
+                )
+            }
         }
         .frame(width: width, height: Self.height)
         .background(background, in: shape)

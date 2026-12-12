@@ -180,6 +180,120 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: staging.path))
     }
 
+    private func previewImage(width: Int = 24, paintedWidth: Int = 24) throws -> CGImage {
+        let ctx = try #require(CGContext(
+            data: nil, width: width, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: paintedWidth, height: 24))
+        return try #require(ctx.makeImage())
+    }
+
+    @MainActor
+    @Test func partialStripRetriesOnlyMissingAndOffscreenIcons() async throws {
+        let previews = IconSnapshotter()
+        let display = CGRect(x: -1200, y: 60, width: 1200, height: 800)
+        let first = BarItem(windowID: 1, frame: CGRect(x: -100, y: 60, width: 24, height: 24))
+        let second = BarItem(windowID: 2, frame: first.frame.offsetBy(dx: 24, dy: 0))
+        let hidden = BarItem(windowID: 3, frame: first.frame.offsetBy(dx: -1200, dy: 0), isOnScreen: false,
+                             bundleID: "example", identityKey: "id:widget")
+        let clipped = BarItem(windowID: 4, frame: first.frame.offsetBy(dx: -1112, dy: 0))
+        let items = [first, second, hidden, clipped]
+        let frames = Dictionary(uniqueKeysWithValues: items.map { ($0.windowID, $0.frame) })
+        let strip = try previewImage(width: 48, paintedWidth: 24)
+        let icon = try previewImage()
+        var individual: [CGWindowID] = []
+        await previews.captureBatch(items, frames: frames, bounds: display, scale: 1, access: { true }) { ids, rect in
+            #expect(ids == [1, 2])
+            #expect(rect == CGRect(x: 1100, y: 0, width: 48, height: 24))
+            return strip
+        } captureWindow: { id, _ in
+            individual.append(id)
+            return icon
+        }
+        #expect(individual == [2, 3, 4])
+        #expect(previews.snapshots.count == 4)
+        previews.clear()
+        #expect(previews.snapshot(for: hidden)?.templateImage != nil)
+        #expect(!previews.needsCapture(items: [hidden]))
+        var onNotchedScreen = hidden
+        onNotchedScreen.frame.size.height = 33
+        #expect(previews.snapshot(for: onNotchedScreen) != nil)
+        onNotchedScreen.isOnScreen = true
+        #expect(previews.needsCapture(items: [onNotchedScreen]))
+    }
+
+    @MainActor
+    @Test func stripErrorStillCapturesWindowsAndBacksOffOnlyMissingPreviews() async throws {
+        let previews = IconSnapshotter()
+        let display = CGRect(x: 0, y: 0, width: 900, height: 600)
+        let visible = BarItem(windowID: 1, frame: CGRect(x: 800, y: 0, width: 24, height: 24))
+        let squeezed = BarItem(windowID: 2, frame: .zero, isOnScreen: false)
+        let missing = BarItem(windowID: 3, frame: visible.frame.offsetBy(dx: -1000, dy: 0), isOnScreen: false)
+        let omitted = BarItem(windowID: 4, frame: missing.frame.offsetBy(dx: -24, dy: 0), isOnScreen: false)
+        let offscreen = [squeezed, missing, omitted]
+        let frames = [1: visible.frame, 2: missing.frame, 3: missing.frame] as [CGWindowID: CGRect]
+        let icon = try previewImage()
+        let empty = try previewImage(paintedWidth: 0)
+        var stripCount = 0
+        await previews.captureBatch([visible] + offscreen, frames: frames, bounds: display, scale: 1, access: { true }) { _, _ in
+            stripCount += 1
+            throw CocoaError(.fileReadUnknown)
+        } captureWindow: { id, size in
+            #expect(size == CGSize(width: 24, height: 24))
+            return id == 3 ? empty : icon
+        }
+        #expect(stripCount == 1)
+        #expect(previews.snapshots.keys.sorted() == [1, 2])
+        #expect(previews.captureTargets(offscreen).isEmpty)
+        #expect(previews.captureTargets(offscreen, now: .now + .seconds(6)) == [missing, omitted])
+        var revealed = missing
+        revealed.isOnScreen = true
+        revealed.frame = visible.frame
+        #expect(previews.needsCapture(items: [revealed]))
+    }
+
+    @MainActor
+    @Test func lateWindowCaptureCannotPublishAfterTabChangeOrPermissionLoss() async throws {
+        let icon = try previewImage()
+        let hidden = BarItem(windowID: 1, frame: CGRect(x: -100, y: 0, width: 24, height: 24),
+                             isOnScreen: false, bundleID: "example", identityKey: "id:widget")
+        let other = BarItem(windowID: 2, frame: hidden.frame.offsetBy(dx: -24, dy: 0), isOnScreen: false)
+        for revoke in [true, false] {
+            let previews = IconSnapshotter()
+            var granted = true
+            var requests = 0
+            await previews.captureBatch([hidden, other], frames: [1: hidden.frame, 2: other.frame],
+                                        bounds: .zero, scale: 1, access: { granted }) { _, _ in
+                Issue.record("Off-screen items cannot use a display strip")
+                return nil
+            } captureWindow: { _, _ in
+                requests += 1
+                if revoke { granted = false } else { previews.cancelInFlight() }
+                return icon
+            }
+            #expect(requests == 1)
+            #expect(previews.snapshots.isEmpty)
+            #expect(previews.cachedByIdentity.isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test func reusedWindowIDCannotShowAnotherOwnersIcon() throws {
+        let previews = IconSnapshotter()
+        let first = BarItem(windowID: 1, frame: CGRect(x: -90, y: 0, width: 24, height: 24), isOnScreen: false,
+                            bundleID: "first", identityKey: "idx:0")
+        var replacement = first
+        replacement.bundleID = "second"
+        let icon = IconSnapshotter.makeCapturedIcon(from: try previewImage(), size: first.frame.size)
+        previews.storeSnapshot(icon, for: first.windowID, cacheKey: IconSnapshotter.cacheKey(for: first),
+                               expectedGeneration: previews.currentGeneration)
+        #expect(previews.snapshot(for: first) != nil)
+        #expect(previews.snapshot(for: replacement) == nil)
+        #expect(previews.needsCapture(items: [replacement]))
+    }
+
     @Test func appLanguageParsesAndRoundTripsPersistentDomainOverride() {
         #expect(AppLanguage.from(appleLanguages: nil) == .system)
         #expect(AppLanguage.from(appleLanguages: []) == .system)

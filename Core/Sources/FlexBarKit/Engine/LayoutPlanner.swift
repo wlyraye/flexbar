@@ -55,7 +55,7 @@ public enum LayoutPlanner {
         if hasPushOutSeparator {
             return ControlGuard.isObscured(item, displayBounds: displayBounds)
         }
-        return !item.isOnScreen
+        return !item.isOnScreen || item.frame.isEmpty || !displayBounds.intersects(item.frame)
     }
 
     /// Returns the window IDs of all displayed non-control items that currently do not fit on screen in the editor.
@@ -255,10 +255,13 @@ public enum LayoutPlanner {
                     targetSection = section
                 }
                 var reconciledItem = item
-                if offscreen, reconciledItem.frame.width <= 0, let prevItem = previousItemByID[wid], prevItem.frame.width > 0 {
-                    reconciledItem = reconciledItem.with(
-                        frame: CGRect(origin: reconciledItem.frame.origin, size: prevItem.frame.size)
-                    )
+                if item.frame.isEmpty {
+                    // A zero-sized window cannot be cropped from the visible menu bar, even if its
+                    // on-screen flag lags or a wide overflow separator puts it at negative X.
+                    reconciledItem.isOnScreen = false
+                    if let previous = previousItemByID[wid], !previous.frame.isEmpty {
+                        reconciledItem.frame.size = previous.frame.size
+                    }
                 }
                 result[targetSection, default: []].append(reconciledItem)
             }
@@ -413,6 +416,14 @@ public struct TileFrameMemory: Sendable {
 /// Fallback visual appearance when no live capture is available (no Screen Recording, off-screen behind notch,
 /// or not captured yet): SF Symbol for system modules, app icon otherwise, plus a short disambiguating label.
 public enum ItemFallbackAppearance {
+    /// Short, language-independent mark used only when an obscured window has no capture yet.
+    public static func monogram(for name: String) -> String? {
+        let words = name.split(whereSeparator: { $0.isWhitespace || $0 == "-" })
+        let initials = words.prefix(2).compactMap(\.first)
+        guard !initials.isEmpty else { return nil }
+        return String(String(initials).uppercased().prefix(2))
+    }
+
     /// Returns an SF Symbol for a system item by AX identifier (`com.apple.menuextra.<module>`) or bundle ID.
     /// Returns `nil` when the owning app's icon should be shown instead.
     public static func symbol(for item: BarItem) -> String? {

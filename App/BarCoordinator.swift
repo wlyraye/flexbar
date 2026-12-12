@@ -294,6 +294,23 @@ final class BarCoordinator {
         defer { if enteringGeneration == generation { enteringGeneration = nil } }
         host.removeOverflowSeparator()
         if state.expansion != .collapsed {
+            // Capture missing Hidden glyphs while the user still has them expanded. The editor's
+            // overflow cutoff can make their windows unavailable for the rest of this session.
+            if state.expansion == .expanded, permissions.capabilities.canCapturePreviews,
+               preferences.selectedSettingsTab == SettingsTab.layout.rawValue {
+                let current = scanner.quickSnapshot()
+                if let display = current.display,
+                   let controls = WindowListParser.locateControls(in: current.items, frames: host.controlFrames) {
+                    let layout = SectionPartitioner.partition(current.items, controls: controls)
+                    let visible = layout[.hidden, default: []].filter {
+                        $0.isOnScreen && display.frame.contains($0.frame) && snapshotter.snapshot(for: $0) == nil
+                    }
+                    if !visible.isEmpty {
+                        await snapshotter.captureOnDemand(items: visible, displayID: display.id)
+                        guard isEditorSessionRequested, editorGeneration == generation, !Task.isCancelled else { return }
+                    }
+                }
+            }
             state.setExpansion(.collapsed)
             applyCurrentExpansion()
             await settleAndRefresh(forceOwnershipRead: true)
@@ -689,6 +706,7 @@ final class BarCoordinator {
                 let sig = DisplaySignature.current()
                 guard sig != self.lastDisplaySignature else { return }
                 self.lastDisplaySignature = sig
+                self.snapshotter.cancelInFlight()
                 Log.bar.notice("display configuration changed; rescanning")
                 self.host.refreshPushOutLength()
                 Task { @MainActor in
@@ -1006,17 +1024,10 @@ final class BarCoordinator {
             snapshotter.purgeAll()
             return
         }
-        let controls = currentControls()?.all ?? []
-        var byID: [CGWindowID: BarItem] = [:]
-        for item in displayLayout.values.joined() where !controls.contains(item.windowID) {
-            byID[item.windowID] = item
-        }
-        for item in scanner.items where !controls.contains(item.windowID) {
-            byID[item.windowID] = item
-        }
-        let targets = Array(byID.values)
-        guard force || snapshotter.needsCapture(items: targets) else { return }
-        await snapshotter.captureOnDemand(items: targets, displayID: display.id)
+        // The reconciled tiles already exclude controls and retain usable sizes for squeezed windows.
+        // A raw scan here would replace those sizes with zero-width WindowServer frames.
+        let targets = BarSection.allCases.flatMap { displayLayout[$0, default: []] }
+        await snapshotter.captureOnDemand(items: targets, displayID: display.id, force: force)
     }
 
     private func isActiveEditor(_ generation: Int) -> Bool {
@@ -1027,6 +1038,7 @@ final class BarCoordinator {
 
     private func drainDropQueue() async {
         guard !isArrangingDrop else { return }
+        snapshotter.cancelInFlight()
         isArrangingDrop = true
         defer { isArrangingDrop = false }
 
