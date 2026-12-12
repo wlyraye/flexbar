@@ -559,8 +559,9 @@ final class BarCoordinator {
                         }
                     } catch is CancellationError {
                         break
-                    } catch DragError.mouseButtonHeld {
-                        self.backgroundDragCooldownUntil = ContinuousClock.now + .seconds(3)
+                    } catch DragError.mouseButtonHeld, DragError.userInteracting {
+                        // No attempt is consumed when the user takes over. Rebuild the plan from a fresh scan.
+                        self.scheduleArrangementSweep(delay: .seconds(1))
                         break
                     } catch DragError.iconUnavailable, DragError.shuttingDown {
                         break
@@ -848,7 +849,8 @@ final class BarCoordinator {
                     try await drag.runTransaction {
                         try await self.drag.move(
                             overflowID, to: .leftOf(anchorWindowID),
-                            displayBounds: display.frame, maxAttempts: 1
+                            displayBounds: display.frame, maxAttempts: 1,
+                            isValid: { self.isActiveEditor(generation) }
                         )
                     }
                     positioned = true
@@ -997,6 +999,11 @@ final class BarCoordinator {
         await snapshotter.captureOnDemand(items: targets, displayID: display.id)
     }
 
+    private func isActiveEditor(_ generation: Int) -> Bool {
+        isEditorSessionRequested && editorGeneration == generation && state.isEditingLayout
+            && !state.presence.isAway && permissions.capabilities.canManageItems && !drag.isShuttingDown
+    }
+
     private func drainDropQueue() async {
         guard !isArrangingDrop else { return }
         isArrangingDrop = true
@@ -1006,7 +1013,7 @@ final class BarCoordinator {
             let next = dropQueue.removeFirst()
             defer { pendingDropIDs.remove(next.item.windowID) }
 
-            guard next.generation == editorGeneration, state.isEditingLayout else { continue }
+            guard isActiveEditor(next.generation) else { continue }
             guard scanner.activeDisplay != nil else { continue }
 
             if let preControls = currentControls(),
@@ -1052,12 +1059,13 @@ final class BarCoordinator {
             do {
                 try await drag.runTransaction {
                     try await self.drag.move(
-                        next.item.windowID, to: target, displayBounds: activeDisplay.frame, maxAttempts: 2
+                        next.item.windowID, to: target, displayBounds: activeDisplay.frame, maxAttempts: 2,
+                        isValid: { self.isActiveEditor(next.generation) }
                     )
                 }
                 dropSucceeded = true
             } catch {
-                if !needCollapse, next.generation == editorGeneration, state.isEditingLayout {
+                if (error as? DragError) == .didNotMove, !needCollapse, isActiveEditor(next.generation) {
                     host.removeOverflowSeparator()
                     host.applyExpansion(.collapsed)
                     await settleAndRefresh()
@@ -1072,7 +1080,8 @@ final class BarCoordinator {
                             try await drag.runTransaction {
                                 try await self.drag.move(
                                     next.item.windowID, to: collapsedTarget,
-                                    displayBounds: collapsedDisplay.frame, maxAttempts: 2
+                                    displayBounds: collapsedDisplay.frame, maxAttempts: 2,
+                                    isValid: { self.isActiveEditor(next.generation) }
                                 )
                             }
                             dropSucceeded = true
@@ -1223,19 +1232,22 @@ final class BarCoordinator {
                     self.host.applyExpansion(.collapsed, unsafeSeparators: repairUnsafe, controlIDs: controls)
                     await self.settleAndRefresh()
 
-                    guard let refreshedControls = self.currentControls() else { break }
+                    guard self.state.allowsBackgroundArrangement, !self.isInSpaceChangeCooldown,
+                          let refreshedControls = self.currentControls() else { break }
                     let refreshedStep = ControlGuard.nextRepairStep(
                         controls: refreshedControls, items: self.scanner.items, displayBounds: displayBounds
                     )
                     guard case .move(let moveID, to: let moveTarget) = refreshedStep else { break }
                     try await self.drag.move(
                         moveID, to: moveTarget, displayBounds: displayBounds,
-                        checkingControls: false, maxAttempts: 1
+                        yieldingToMenus: true, checkingControls: false, maxAttempts: 1
                     )
                     await self.settleAndRefresh()
                 }
             }
             Log.bar.notice("repaired FlexBar control order (AH < H < Icon)")
+        } catch DragError.userInteracting {
+            scheduleArrangementSweep(delay: .seconds(1))
         } catch {
             backgroundDragCooldownUntil = ContinuousClock.now + .seconds(15)
             Log.bar.error("failed to repair FlexBar control order: \(error, privacy: .public)")

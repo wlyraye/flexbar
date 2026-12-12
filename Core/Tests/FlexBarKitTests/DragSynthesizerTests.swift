@@ -91,4 +91,34 @@ import Testing
         #expect(inside == true)
         #expect(DragEventGate.isPosting == false)
     }
+
+    @Test func physicalInputWinsOverSyntheticCursorRestoration() {
+        let start = PointerActivity(presses: 5, moves: 120, buttonDown: false)
+        let saved = CGPoint(x: -320, y: 500)
+        let menu = CGPoint(x: 1100, y: 12)
+        #expect(start.restorePoint(since: start, saved: saved, current: menu) == saved)
+        #expect(start.restorePoint(since: start, saved: saved, current: saved) == nil)
+        #expect(start.restorePoint(since: start, saved: saved, current: nil) == nil)
+        for activity in [
+            PointerActivity(presses: 5, moves: 121, buttonDown: false),
+            PointerActivity(presses: 6, moves: 120, buttonDown: false),
+            PointerActivity(presses: 5, moves: 120, buttonDown: true)
+        ] {
+            #expect(activity.interrupted(since: start))
+            #expect(activity.restorePoint(since: start, saved: saved, current: menu) == nil)
+        }
+    }
+
+    @MainActor
+    @Test func expiredMoveCannotPostOrMarkAWindowAsMoved() async throws {
+        let drag = DragSynthesizer()
+        await #expect(throws: CancellationError.self) {
+            try await drag.runTransaction {
+                try await drag.move(1, to: .leftOf(2), displayBounds: display,
+                                    yieldingToMenus: true, isValid: { false })
+            }
+        }
+        #expect(!drag.isBusy)
+        #expect(drag.takeMovedWindowIDs().isEmpty)
+    }
 }
