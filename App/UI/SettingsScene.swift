@@ -236,6 +236,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func tabDidChange(_ tab: SettingsTab) {
         guard tab != reportedTab else { return }
         reportedTab = tab
+        coordinator.isLayoutTabSelected = (tab == .layout)
         if tab == .layout { isLayoutTabWarm = true }
         if coordinator.preferences.selectedSettingsTab != tab.rawValue {
             coordinator.preferences.selectedSettingsTab = tab.rawValue

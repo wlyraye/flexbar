@@ -92,20 +92,32 @@ import Testing
         #expect(DragEventGate.isPosting == false)
     }
 
-    @Test func physicalInputWinsOverSyntheticCursorRestoration() {
+    @Test func physicalClicksOverrideCursorRestoreWhilePassiveGlideDoesNotStrandInMenuBar() {
         let start = PointerActivity(presses: 5, moves: 120, buttonDown: false)
         let saved = CGPoint(x: -320, y: 500)
         let menu = CGPoint(x: 1100, y: 12)
         #expect(start.restorePoint(since: start, saved: saved, current: menu) == saved)
         #expect(start.restorePoint(since: start, saved: saved, current: saved) == nil)
         #expect(start.restorePoint(since: start, saved: saved, current: nil) == nil)
-        for activity in [
-            PointerActivity(presses: 5, moves: 121, buttonDown: false),
+
+        // Passive glide yields background drags, does not abort foreground editor drags, and still restores from menu bar.
+        let passiveMove = PointerActivity(presses: 5, moves: 121, buttonDown: false)
+        #expect(passiveMove.interrupted(since: start))
+        #expect(!passiveMove.buttonInterrupted(since: start))
+        #expect(passiveMove.aborted(since: start, abortOnMove: true))
+        #expect(!passiveMove.aborted(since: start, abortOnMove: false))
+        #expect(passiveMove.restorePoint(since: start, saved: saved, current: menu) == saved)
+
+        // Physical clicks/holds abort both background and foreground drags and suppress warping over the user's click.
+        for click in [
             PointerActivity(presses: 6, moves: 120, buttonDown: false),
             PointerActivity(presses: 5, moves: 120, buttonDown: true)
         ] {
-            #expect(activity.interrupted(since: start))
-            #expect(activity.restorePoint(since: start, saved: saved, current: menu) == nil)
+            #expect(click.interrupted(since: start))
+            #expect(click.buttonInterrupted(since: start))
+            #expect(click.aborted(since: start, abortOnMove: true))
+            #expect(click.aborted(since: start, abortOnMove: false))
+            #expect(click.restorePoint(since: start, saved: saved, current: menu) == nil)
         }
     }
 

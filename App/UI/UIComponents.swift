@@ -288,8 +288,10 @@ extension BarItem {
 @MainActor
 final class AppIconCache {
     static let shared = AppIconCache()
+    private static let nameFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     private var icons: [String: NSImage] = [:]
     private var names: [String: String] = [:]
+    private var nameWidths: [String: CGFloat] = [:]
 
     func icon(for item: BarItem) -> NSImage? {
         guard let bundleID = item.bundleID else { return item.runningOwner?.icon }
@@ -313,9 +315,17 @@ final class AppIconCache {
         return name
     }
 
+    func measuredNameWidth(for name: String) -> CGFloat {
+        if let cached = nameWidths[name] { return cached }
+        let measured = ceil((name as NSString).size(withAttributes: [.font: Self.nameFont]).width)
+        nameWidths[name] = measured
+        return measured
+    }
+
     func clear() {
         icons.removeAll()
         names.removeAll()
+        nameWidths.removeAll()
     }
 }
 
@@ -327,7 +337,7 @@ struct ItemGlyph: View {
         case application(NSImage)
         case name(String)
 
-        @MainActor init?(item: BarItem, captured: CapturedIcon?) {
+        @MainActor init?(item: BarItem, captured: CapturedIcon?, allowGenericFallback: Bool = false) {
             if let captured {
                 self = .capture(captured)
             } else if let symbol = ItemFallbackAppearance.symbol(for: item) {
@@ -336,6 +346,8 @@ struct ItemGlyph: View {
                 self = .application(icon)
             } else if let name = item.resolvedName {
                 self = .name(name)
+            } else if allowGenericFallback {
+                self = .name(item.displayName)
             } else {
                 return nil
             }
@@ -409,6 +421,11 @@ struct ItemGlyph: View {
 
 /// Measures fallback label widths so text tiles aren't unnecessarily clipped before live captures arrive.
 enum FallbackLabelMetrics {
+    @MainActor static func nameTileWidth(for item: BarItem, name: String) -> CGFloat {
+        let own = max(item.frame.width, 16)
+        return max(own, min(180, AppIconCache.shared.measuredNameWidth(for: name) + 20))
+    }
+
     static func tileWidth(for item: BarItem, label: String?) -> CGFloat {
         let itemWidth = item.frame.width
         guard let label else { return itemWidth }

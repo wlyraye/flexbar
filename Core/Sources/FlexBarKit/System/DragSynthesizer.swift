@@ -107,18 +107,26 @@ public enum HIDMouseState {
     }
 }
 
-/// Session events posted by FlexBar must never undo physical input, including a quick click between polls.
+/// Session events posted by FlexBar must never undo physical clicks, nor leave the cursor stranded in the menu bar.
 struct PointerActivity: Equatable, Sendable {
     let presses: UInt32
     let moves: UInt32
     let buttonDown: Bool
 
+    func buttonInterrupted(since start: Self) -> Bool {
+        buttonDown || presses != start.presses
+    }
+
     func interrupted(since start: Self) -> Bool {
         buttonDown || self != start
     }
 
+    func aborted(since start: Self, abortOnMove: Bool) -> Bool {
+        abortOnMove ? interrupted(since: start) : buttonInterrupted(since: start)
+    }
+
     func restorePoint(since start: Self, saved: CGPoint, current: CGPoint?) -> CGPoint? {
-        guard !interrupted(since: start), let current, current != saved else { return nil }
+        guard !buttonInterrupted(since: start), let current, current != saved else { return nil }
         return saved
     }
 }
@@ -280,15 +288,16 @@ public final class DragSynthesizer {
                      isValid: () -> Bool = { true }) async throws {
         try Task.checkCancellation()
         if isShuttingDown { throw DragError.shuttingDown }
-        // Background plans become stale while a menu or manual drag is active. Let the coordinator
-        // rescan later. Layout can wait briefly for the user's pointer to settle.
-        if !yieldingToMenus { try await waitForIdlePointer(isValid: isValid) }
+        // Background sweeps yield immediately to menus or pointer motion and retry later. Foreground Layout
+        // moves wait briefly for any held mouse button to release, but tolerate passive trackpad glide.
+        if !yieldingToMenus { try await waitForButtonRelease(isValid: isValid) }
         for attempt in 0..<max(1, maxAttempts) {
             try Task.checkCancellation()
             if isShuttingDown { throw DragError.shuttingDown }
             guard isValid() else { throw CancellationError() }
             let initialActivity = HIDMouseState.activity
-            guard !initialActivity.buttonDown, !HIDMouseState.recentlyMoved,
+            guard !initialActivity.buttonDown,
+                  !yieldingToMenus || !HIDMouseState.recentlyMoved,
                   !MenuPopupDetector.isMenuOpen() else { throw DragError.userInteracting }
             guard let controls = controlIDs() else { throw DragError.iconUnavailable }
             let watched: Set<CGWindowID> = [itemID, destination.anchorWindowID, controls.icon,
@@ -321,6 +330,7 @@ public final class DragSynthesizer {
             let posting = await Task.detached(priority: .userInitiated) {
                 Self.postDragOnBackground(
                     initialActivity: initialActivity,
+                    abortOnMove: yieldingToMenus,
                     windowID: itemID,
                     mouseDown: downPoint,
                     liftNudge: nudgePoint,
@@ -343,13 +353,14 @@ public final class DragSynthesizer {
                 settleResult = .failure(error)
             }
 
-            // Never start a recovery move or retry over new input, even during the settle delay.
-            let interrupted = HIDMouseState.activity.interrupted(since: initialActivity)
+            // Never start a recovery move or retry over interrupting user input, even during the settle delay.
+            let aborted = HIDMouseState.activity.aborted(since: initialActivity, abortOnMove: yieldingToMenus)
             if checkingControls {
                 let latest = WindowListParser.windows(withIDs: controls.all)
                 if !Self.areControlsOrdered(controls, in: latest, displayBounds: displayBounds) {
                     Log.drag.error("FlexBar controls disturbed after moving \(itemID); attempting icon recovery")
-                    if !isShuttingDown, !interrupted, isValid(), !Task.isCancelled {
+                    if !isShuttingDown, !HIDMouseState.activity.buttonInterrupted(since: initialActivity),
+                       isValid(), !Task.isCancelled {
                         try? await move(controls.icon, to: .rightOf(controls.hiddenSeparator),
                                         displayBounds: displayBounds, anchor: .flexBarIcon,
                                         yieldingToMenus: true, checkingControls: false, maxAttempts: 1,
@@ -361,7 +372,7 @@ public final class DragSynthesizer {
 
             let settled = try settleResult.get()
             if settled { return }
-            if interrupted { throw DragError.userInteracting }
+            if aborted { throw DragError.userInteracting }
         }
         throw DragError.didNotMove
     }
@@ -420,16 +431,14 @@ public final class DragSynthesizer {
 
     // MARK: - Waiting & posting
 
-    private func waitForIdlePointer(isValid: () -> Bool, timeout: Duration = .seconds(2)) async throws {
+    private func waitForButtonRelease(isValid: () -> Bool, timeout: Duration = .seconds(2)) async throws {
         let deadline = ContinuousClock.now + timeout
         let presses = HIDMouseState.totalPressCount
-        while HIDMouseState.isAnyButtonDown || HIDMouseState.recentlyMoved {
+        while HIDMouseState.isAnyButtonDown {
             if isShuttingDown { throw DragError.shuttingDown }
             guard isValid() else { throw CancellationError() }
             guard presses == HIDMouseState.totalPressCount else { throw DragError.userInteracting }
-            if ContinuousClock.now >= deadline {
-                throw HIDMouseState.isAnyButtonDown ? DragError.mouseButtonHeld : DragError.userInteracting
-            }
+            if ContinuousClock.now >= deadline { throw DragError.mouseButtonHeld }
             try await Task.sleep(for: .milliseconds(25))
         }
     }
@@ -475,6 +484,7 @@ public final class DragSynthesizer {
 
     /// Succeeds only if a complete down/up pair was posted.
     private nonisolated static func postDragOnBackground(initialActivity: PointerActivity,
+                                                         abortOnMove: Bool,
                                                          windowID: CGWindowID, mouseDown down: CGPoint,
                                                          liftNudge: CGPoint?, plannedMouseUp: CGPoint,
                                                          tracker: DragReleaseTracker,
@@ -501,7 +511,9 @@ public final class DragSynthesizer {
                   let prebuiltUpEvent = makeEvent(.leftMouseUp, at: plannedMouseUp),
                   let savedCursor = CGEvent(source: nil)?.location else { return .failure(.didNotMove) }
 
-            guard !HIDMouseState.activity.interrupted(since: initialActivity) else { return .failure(.userInteracting) }
+            guard !HIDMouseState.activity.aborted(since: initialActivity, abortOnMove: abortOnMove) else {
+                return .failure(.userInteracting)
+            }
             let hider = CursorHider.begin()
             defer {
                 let current = CGEvent(source: nil)?.location
@@ -523,7 +535,7 @@ public final class DragSynthesizer {
                 if tracker.isLifted, let dynamicUp = tracker.dropPoint(in: frames) {
                     upPoint = dynamicUp
                 }
-                if ready || HIDMouseState.activity.interrupted(since: initialActivity) { break }
+                if ready || HIDMouseState.activity.aborted(since: initialActivity, abortOnMove: abortOnMove) { break }
                 let elapsed = ContinuousClock.now - start
                 if !tracker.isLifted, !nudged, let nudge = liftNudge, elapsed >= liftNudgeDelay {
                     nudged = true

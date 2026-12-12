@@ -254,11 +254,32 @@ import Testing
         #expect(stripCount == 1)
         #expect(previews.snapshots.keys.sorted() == [1, 2])
         #expect(previews.captureTargets(offscreen).isEmpty)
-        #expect(previews.captureTargets(offscreen, now: .now + .seconds(6)) == [missing, omitted])
+        // Unchanged off-screen misses do not poll endlessly every 5s, unless forced or revealed on screen.
+        #expect(previews.captureTargets(offscreen, now: .now + .seconds(6)).isEmpty)
+        #expect(previews.captureTargets(offscreen, force: true) == [missing, omitted])
         var revealed = missing
         revealed.isOnScreen = true
         revealed.frame = visible.frame
         #expect(previews.needsCapture(items: [revealed]))
+
+        // On-screen blank windows retry with 5s backoff up to maxOnScreenMissRetries, then stop polling endlessly.
+        let blankOnScreen = BarItem(windowID: 5, frame: CGRect(x: 760, y: 0, width: 24, height: 24))
+        let blankFrames = [5: blankOnScreen.frame] as [CGWindowID: CGRect]
+        for attempt in 0...IconSnapshotter.maxOnScreenMissRetries {
+            await previews.captureBatch([blankOnScreen], frames: blankFrames, bounds: display, scale: 1, access: { true }) { _, _ in
+                empty
+            } captureWindow: { _, _ in
+                empty
+            }
+            #expect(previews.captureTargets([blankOnScreen]).isEmpty)
+            let dueAfterBackoff = previews.captureTargets([blankOnScreen], now: .now + .seconds(6))
+            if attempt < IconSnapshotter.maxOnScreenMissRetries {
+                #expect(dueAfterBackoff == [blankOnScreen])
+            } else {
+                #expect(dueAfterBackoff.isEmpty)
+            }
+        }
+        #expect(previews.captureTargets([blankOnScreen], force: true) == [blankOnScreen])
     }
 
     @MainActor

@@ -64,6 +64,8 @@ final class BarCoordinator {
     @ObservationIgnored private var editorRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var errorDismissTask: Task<Void, Never>?
     private(set) var editorGeneration = 0
+    private(set) var hasCompletedInitialEditorPass = false
+    @ObservationIgnored var isLayoutTabSelected = true
     @ObservationIgnored private var enteringGeneration: Int?
     @ObservationIgnored private var isEditorSessionRequested = false
     @ObservationIgnored private var dropQueue: [(item: BarItem, section: BarSection, index: Int, generation: Int)] = []
@@ -187,6 +189,7 @@ final class BarCoordinator {
     func beginEditingLayout() {
         guard isSupportedOS, !isEditorSessionRequested else { return }
         isEditorSessionRequested = true
+        hasCompletedInitialEditorPass = false
         editorGeneration += 1
         let generation = editorGeneration
         editorLifecycleTask?.cancel()
@@ -215,6 +218,7 @@ final class BarCoordinator {
 
     func endEditingLayout(restoring target: ExpansionState = .collapsed) {
         isEditorSessionRequested = false
+        hasCompletedInitialEditorPass = false
         editorGeneration += 1
         editorLifecycleTask?.cancel()
         editorLifecycleTask = nil
@@ -265,6 +269,9 @@ final class BarCoordinator {
             guard isActiveEditor(generation) else { return }
             updateDisplayLayout()
             await refreshSnapshotsIfPermitted(generation: generation, force: false)
+            if isActiveEditor(generation) {
+                hasCompletedInitialEditorPass = true
+            }
         }
     }
 
@@ -288,7 +295,7 @@ final class BarCoordinator {
             // Capture missing Hidden glyphs while the user still has them expanded. The editor's
             // overflow cutoff can make their windows unavailable for the rest of this session.
             if state.expansion == .expanded, permissions.capabilities.canCapturePreviews,
-               preferences.selectedSettingsTab == SettingsTab.layout.rawValue {
+               isLayoutTabSelected {
                 let current = scanner.quickSnapshot()
                 if let display = current.display,
                    let controls = WindowListParser.locateControls(in: current.items, frames: host.controlFrames) {
@@ -317,6 +324,9 @@ final class BarCoordinator {
         updateDisplayLayout()
         await compactEditorSeparatorsIfCrowded(generation: generation)
         await refreshSnapshotsIfPermitted(generation: generation)
+        if isEditorSessionRequested, editorGeneration == generation {
+            hasCompletedInitialEditorPass = true
+        }
         startEditorRefreshLoop(generation: generation)
     }
 
@@ -906,8 +916,8 @@ final class BarCoordinator {
     }
 
     private func fallbackModeForCutoff(anchorWindowID: CGWindowID) -> StatusBarHost.EditorSeparatorMode {
-        let inAlwaysHidden = stableLayout[.alwaysHidden, default: []].contains { $0.windowID == anchorWindowID }
-        return inAlwaysHidden ? .pushOutAlwaysHidden : .compact
+        let hasAlwaysHidden = !stableLayout[.alwaysHidden, default: []].isEmpty
+        return hasAlwaysHidden ? .pushOutAlwaysHidden : .compact
     }
 
     /// One-way fallback during an active Layout editing session: if dynamic menu bar content (such as a lyrics item)
@@ -1023,7 +1033,7 @@ final class BarCoordinator {
 
     private func isActiveEditor(_ generation: Int) -> Bool {
         isEditorSessionRequested && editorGeneration == generation && state.isEditingLayout
-            && preferences.selectedSettingsTab == SettingsTab.layout.rawValue
+            && isLayoutTabSelected
             && !state.presence.isAway && permissions.capabilities.canManageItems && !drag.isShuttingDown
     }
 

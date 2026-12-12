@@ -197,8 +197,11 @@ public final class IconSnapshotter {
     private struct MissedPreview {
         let size: CGSize
         let onScreen: Bool
+        let attempts: Int
         let retryAfter: ContinuousClock.Instant
     }
+    /// Maximum timed 5-second retries for an unchanged on-screen window that returned blank pixels.
+    nonisolated static let maxOnScreenMissRetries = 2
     @ObservationIgnored private let cacheDirectory: URL?
     @ObservationIgnored private var hasLoadedCache = false
     @ObservationIgnored private var isDiskCachePurged = false
@@ -264,14 +267,18 @@ public final class IconSnapshotter {
         return now - lastFullCapture >= Self.fullRefreshInterval
     }
 
-    /// Retry missed windows independently. A window becoming visible or regaining its size bypasses the delay.
+    /// Retry missed windows independently. Off-screen misses wait until they become visible, resize, or are forced;
+    /// on-screen misses back off and cap timed retries so empty windows do not poll ScreenCaptureKit forever.
     func captureTargets(_ items: [BarItem], force: Bool = false, now: ContinuousClock.Instant = .now) -> [BarItem] {
         let full = force || fullRefreshDue(at: now)
         return items.filter { item in
             let id = item.windowID
-            if !force, let miss = missed[id], miss.onScreen == item.isOnScreen,
-               miss.size == item.frame.size, now < miss.retryAfter { return false }
-            if !item.isOnScreen || item.frame.isEmpty { return snapshot(for: item) == nil }
+            let isOffScreen = !item.isOnScreen || item.frame.isEmpty
+            if !force, let miss = missed[id], miss.onScreen == item.isOnScreen, miss.size == item.frame.size {
+                if isOffScreen { return false }
+                if miss.attempts > Self.maxOnScreenMissRetries || now < miss.retryAfter { return false }
+            }
+            if isOffScreen { return snapshot(for: item) == nil }
             guard !full, let fresh = liveSnapshot(for: item) else { return true }
             return abs(fresh.size.width - item.frame.width) > 1 || abs(fresh.size.height - item.frame.height) > 1
         }
@@ -429,7 +436,12 @@ public final class IconSnapshotter {
     private func recordMisses(_ items: [BarItem]) {
         let retryAfter = ContinuousClock.now + .seconds(5)
         for item in items {
-            missed[item.windowID] = MissedPreview(size: item.frame.size, onScreen: item.isOnScreen, retryAfter: retryAfter)
+            let previous = missed[item.windowID]
+            let sameState = previous?.onScreen == item.isOnScreen && previous?.size == item.frame.size
+            let attempts = sameState ? (previous?.attempts ?? 0) + 1 : 1
+            missed[item.windowID] = MissedPreview(
+                size: item.frame.size, onScreen: item.isOnScreen, attempts: attempts, retryAfter: retryAfter
+            )
         }
     }
 

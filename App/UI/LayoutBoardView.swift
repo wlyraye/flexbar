@@ -11,13 +11,19 @@ struct LayoutBoardView: View {
 
     private static let placeholderHeight: CGFloat = 420
 
-    // A window without pixels or ownership stays in the scan and capture queue until it can be identified.
+    // A window without pixels or ownership stays in the scan and capture queue during the initial pass; once that
+    // pass settles, any still-unidentified item falls back to a localized generic tile so it remains draggable.
     private var glyphs: [CGWindowID: ItemGlyph.Source] {
         let captureEnabled = coordinator.permissions.capabilities.canCapturePreviews
+        let allowGeneric = coordinator.hasCompletedInitialEditorPass
         var result: [CGWindowID: ItemGlyph.Source] = [:]
-        for item in coordinator.displayLayout.values.joined() {
-            let captured = captureEnabled ? coordinator.snapshotter.snapshot(for: item) : nil
-            result[item.windowID] = ItemGlyph.Source(item: item, captured: captured)
+        for section in BarSection.editorOrder {
+            for item in coordinator.displayLayout[section, default: []] {
+                let captured = captureEnabled ? coordinator.snapshotter.snapshot(for: item) : nil
+                result[item.windowID] = ItemGlyph.Source(
+                    item: item, captured: captured, allowGenericFallback: allowGeneric
+                )
+            }
         }
         return result
     }
@@ -82,7 +88,8 @@ struct LayoutBoardView: View {
 
     private var editorContent: some View {
         let sources = glyphs
-        let labels = ItemFallbackAppearance.labels(for: Array(coordinator.displayLayout.values.joined()))
+        let orderedItems = BarSection.editorOrder.flatMap { coordinator.displayLayout[$0, default: []] }
+        let labels = ItemFallbackAppearance.labels(for: orderedItems)
         return VStack(alignment: .leading, spacing: 18) {
             Label {
                 Text("Drag icons to rearrange them. The menu bar updates to match.")
@@ -523,9 +530,7 @@ private struct ItemTile: View {
         let own = max(item.frame.width, 16)
         if let captured { return max(own, captured.size.width) + 8 }
         if case .name(let name) = source {
-            let font = NSFont.systemFont(ofSize: 11, weight: .medium)
-            let textWidth = ceil((name as NSString).size(withAttributes: [.font: font]).width)
-            return max(own, min(180, textWidth + 20))
+            return FallbackLabelMetrics.nameTileWidth(for: item, name: name)
         }
         return max(own, FallbackLabelMetrics.tileWidth(for: item, label: fallbackLabel)) + 8
     }
