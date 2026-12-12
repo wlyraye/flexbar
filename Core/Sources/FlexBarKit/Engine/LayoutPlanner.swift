@@ -347,6 +347,22 @@ public enum LayoutPlanner {
         return filtered.firstIndex(where: { dropX < $0 }) ?? filtered.count
     }
 
+    /// Unidentified windows are still scanned and captured, but have no draggable tile yet.
+    /// Translate the visible insertion slot back to the full list used by resolveDrop.
+    public static func layoutIndex(for slot: Int, moving id: CGWindowID,
+                                   displayed: [BarItem], all: [BarItem]) -> Int {
+        guard displayed.count != all.count else { return slot }
+        // Dropping back in the same visible slot must not cross an unseen neighbor.
+        if displayed.firstIndex(where: { $0.windowID == id }) == slot,
+           let original = all.firstIndex(where: { $0.windowID == id }) {
+            return original
+        }
+        let tiles = displayed.filter { $0.windowID != id }
+        let windows = all.filter { $0.windowID != id }
+        guard tiles.indices.contains(slot) else { return windows.count }
+        return windows.firstIndex { $0.windowID == tiles[slot].windowID } ?? windows.count
+    }
+
     /// Resolves a UI drop (`item` → `targetSection` at `index` post-removal) into a concrete `MoveTarget`, or `nil` if no-op.
     public static func resolveDrop(item: BarItem, to targetSection: BarSection, at index: Int,
                                    in layout: BarLayout, controls: BarControlIDs) -> MoveTarget? {
@@ -416,12 +432,13 @@ public struct TileFrameMemory: Sendable {
 /// Fallback visual appearance when no live capture is available (no Screen Recording, off-screen behind notch,
 /// or not captured yet): SF Symbol for system modules, app icon otherwise, plus a short disambiguating label.
 public enum ItemFallbackAppearance {
-    /// Short, language-independent mark used only when an obscured window has no capture yet.
-    public static func monogram(for name: String) -> String? {
-        let words = name.split(whereSeparator: { $0.isWhitespace || $0 == "-" })
-        let initials = words.prefix(2).compactMap(\.first)
-        guard !initials.isEmpty else { return nil }
-        return String(String(initials).uppercased().prefix(2))
+    /// Use the actual owner or status item name. A system host can own several unrelated modules.
+    public static func name(for item: BarItem, applicationName: String?) -> String? {
+        let detail = trimmed(item.axDescription) ?? trimmed(item.axTitle) ?? trimmed(item.windowTitle)
+        if item.bundleID == "com.apple.controlcenter" || item.bundleID == "com.apple.systemuiserver" {
+            return detail ?? trimmed(applicationName) ?? trimmed(item.bundleID)
+        }
+        return trimmed(applicationName) ?? detail ?? trimmed(item.bundleID)
     }
 
     /// Returns an SF Symbol for a system item by AX identifier (`com.apple.menuextra.<module>`) or bundle ID.

@@ -141,6 +141,13 @@ import Testing
                               bundleID: "com.example.app", identityKey: "desc:Example")
         #expect(snapshotter.snapshot(for: resized) == nil)
         #expect(snapshotter.needsCapture(items: [relaunched]))
+        var squeezed = relaunched
+        squeezed.frame.size.width = 1
+        squeezed.isOnScreen = false
+        #expect(snapshotter.snapshot(for: squeezed)?.size == captured.size)
+        #expect(!snapshotter.needsCapture(items: [squeezed]))
+        squeezed.isOnScreen = true
+        #expect(snapshotter.needsCapture(items: [squeezed]))
 
         // Purging (Screen Recording unavailable) drops every preview.
         snapshotter.purgeAll()

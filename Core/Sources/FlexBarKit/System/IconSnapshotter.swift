@@ -237,15 +237,13 @@ public final class IconSnapshotter {
         return "\(identity.bundleID)\u{1F}\(identity.key)"
     }
 
-    /// Best available preview for `item`: this run's capture of the live window, else a persistent cached preview of
-    /// the same identity with a compatible size.
+    /// Use the live capture first, then the last known glyph for the same bundle and AX identity.
     public func snapshot(for item: BarItem) -> CapturedIcon? {
         if let fresh = liveSnapshot(for: item) { return fresh }
         guard let key = Self.cacheKey(for: item), let cached = cachedByIdentity[key] else { return nil }
-        if Self.isCompatible(cached: cached.size, live: item.frame.size) { return cached }
-        // The same status item can be stranded off screen after switching between a notched Mac
-        // and an external display with a shorter menu bar. Keep its glyph until it is visible again.
-        guard !item.isOnScreen, abs(cached.size.width - item.frame.width) <= Self.widthTolerance else { return nil }
+        // Squeezed windows can report a sliver of their original width. Only compare sizes when
+        // the item is visible again and a fresh capture can replace an incompatible preview.
+        guard !item.isOnScreen || Self.isCompatible(cached: cached.size, live: item.frame.size) else { return nil }
         return cached
     }
 

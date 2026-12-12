@@ -310,11 +310,28 @@ import Testing
         #expect(!tile.isOnScreen)
     }
 
-    @Test func monochromeFallbackUsesShortLocalizedInitials() {
-        #expect(ItemFallbackAppearance.monogram(for: " Google Drive ") == "GD")
-        #expect(ItemFallbackAppearance.monogram(for: "Clash-Verge Rev") == "CV")
-        #expect(ItemFallbackAppearance.monogram(for: "日历") == "日")
-        #expect(ItemFallbackAppearance.monogram(for: "  ") == nil)
+    @Test func unavailableGlyphKeepsActualOwnerOrModuleName() {
+        let drive = BarItem(windowID: 1, frame: .zero, isOnScreen: false,
+                            bundleID: "com.google.drivefs", axDescription: "Syncing")
+        #expect(ItemFallbackAppearance.name(for: drive, applicationName: "Google Drive") == "Google Drive")
+        let wifi = BarItem(windowID: 2, frame: .zero, bundleID: "com.apple.controlcenter", axDescription: "Wi-Fi")
+        #expect(ItemFallbackAppearance.name(for: wifi, applicationName: "Control Center") == "Wi-Fi")
+        let title = BarItem(windowID: 3, frame: .zero, axDescription: " ", axTitle: "日历")
+        #expect(ItemFallbackAppearance.name(for: title, applicationName: nil) == "日历")
+        #expect(ItemFallbackAppearance.name(for: BarItem(windowID: 4, frame: .zero), applicationName: nil) == nil)
+    }
+
+    @Test func dragSlotsAccountForUnidentifiedWindowsUntilTheirPreviewArrives() {
+        let a = item(1, x: 100), unresolved = item(2, x: 130), b = item(3, x: 160)
+        let all = [a, unresolved, b]
+        let tiles = [a, b]
+        #expect(LayoutPlanner.layoutIndex(for: 1, moving: 9, displayed: tiles, all: all) == 2)
+        #expect(LayoutPlanner.layoutIndex(for: 2, moving: 9, displayed: tiles, all: all) == 3)
+        #expect(LayoutPlanner.layoutIndex(for: 0, moving: 3, displayed: tiles, all: all) == 0)
+        #expect(LayoutPlanner.layoutIndex(for: 0, moving: 1, displayed: tiles, all: all) == 0)
+        #expect(LayoutPlanner.layoutIndex(for: 1, moving: 3, displayed: tiles, all: all) == 2)
+        #expect(LayoutPlanner.layoutIndex(for: 1, moving: 1, displayed: tiles, all: all) == 2)
+        #expect(LayoutPlanner.layoutIndex(for: 1, moving: 9, displayed: all, all: all) == 1)
     }
 
     @Test func insertionIndexAndDropResolutionClampBeforeImmovables() {

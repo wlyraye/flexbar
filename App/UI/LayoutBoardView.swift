@@ -11,9 +11,15 @@ struct LayoutBoardView: View {
 
     private static let placeholderHeight: CGFloat = 420
 
-    private var fallbackLabels: [CGWindowID: String] {
-        let allItems = BarSection.editorOrder.flatMap { coordinator.displayLayout[$0, default: []] }
-        return ItemFallbackAppearance.labels(for: allItems)
+    // A window without pixels or ownership stays in the scan and capture queue until it can be identified.
+    private var glyphs: [CGWindowID: ItemGlyph.Source] {
+        let captureEnabled = coordinator.permissions.capabilities.canCapturePreviews
+        var result: [CGWindowID: ItemGlyph.Source] = [:]
+        for item in coordinator.displayLayout.values.joined() {
+            let captured = captureEnabled ? coordinator.snapshotter.snapshot(for: item) : nil
+            result[item.windowID] = ItemGlyph.Source(item: item, captured: captured)
+        }
+        return result
     }
 
     private var showsScreenRecordingHint: Bool {
@@ -75,7 +81,8 @@ struct LayoutBoardView: View {
     }
 
     private var editorContent: some View {
-        let labels = fallbackLabels
+        let sources = glyphs
+        let labels = ItemFallbackAppearance.labels(for: Array(coordinator.displayLayout.values.joined()))
         return VStack(alignment: .leading, spacing: 18) {
             Label {
                 Text("Drag icons to rearrange them. The menu bar updates to match.")
@@ -88,19 +95,23 @@ struct LayoutBoardView: View {
             .padding(.leading, 2)
 
             ForEach(BarSection.editorOrder, id: \.self) { section in
+                let all = coordinator.displayLayout[section, default: []]
+                let items = all.filter { sources[$0.windowID] != nil }
                 SectionBand(
                     section: section,
-                    items: coordinator.displayLayout[section, default: []],
+                    items: items,
+                    sources: sources,
                     coordinator: coordinator,
                     fallbackLabels: labels,
                     drag: $drag,
                     onDrop: { [generation = coordinator.editorGeneration] id, index in
-                        coordinator.enqueueDrop(windowID: id, to: section, at: index, generation: generation)
+                        let slot = LayoutPlanner.layoutIndex(for: index, moving: id, displayed: items, all: all)
+                        coordinator.enqueueDrop(windowID: id, to: section, at: slot, generation: generation)
                     }
                 )
             }
 
-            footer
+            footer(offscreen: coordinator.obscuredIDs.intersection(sources.keys).count)
                 .padding(.top, 2)
         }
         .padding(.horizontal, 20)
@@ -109,8 +120,7 @@ struct LayoutBoardView: View {
     }
 
     @ViewBuilder
-    private var footer: some View {
-        let offscreen = coordinator.obscuredCount
+    private func footer(offscreen: Int) -> some View {
         VStack(spacing: 8) {
             if showsScreenRecordingHint {
                 ScreenRecordingNotice(
@@ -213,6 +223,7 @@ private struct SectionBand: View {
 
     let section: BarSection
     let items: [BarItem]
+    let sources: [CGWindowID: ItemGlyph.Source]
     let coordinator: BarCoordinator
     let fallbackLabels: [CGWindowID: String]
     @Binding var drag: LayoutDragState
@@ -227,11 +238,12 @@ private struct SectionBand: View {
     private var tileFrames: [CGWindowID: CGRect] { tileFrameMemory.frames }
     private var isTargeted: Bool { drag.targetSection == section }
 
-    init(section: BarSection, items: [BarItem], coordinator: BarCoordinator,
+    init(section: BarSection, items: [BarItem], sources: [CGWindowID: ItemGlyph.Source], coordinator: BarCoordinator,
          fallbackLabels: [CGWindowID: String], drag: Binding<LayoutDragState>,
          onDrop: @escaping @MainActor (CGWindowID, Int) -> Void) {
         self.section = section
         self.items = items
+        self.sources = sources
         self.coordinator = coordinator
         self.fallbackLabels = fallbackLabels
         _drag = drag
@@ -279,22 +291,22 @@ private struct SectionBand: View {
         ScrollView(.horizontal) {
             HStack(spacing: Self.tileSpacing) {
                 ForEach(items) { item in
-                    ItemTile(
-                        item: item,
-                        section: section,
-                        captured: coordinator.permissions.capabilities.canCapturePreviews
-                            ? coordinator.snapshotter.snapshot(for: item) : nil,
-                        previewsEnabled: coordinator.permissions.capabilities.canCapturePreviews,
-                        fallbackLabel: fallbackLabels[item.windowID],
-                        isPending: coordinator.pendingDropIDs.contains(item.windowID),
-                        isObscured: coordinator.obscuredIDs.contains(item.windowID),
-                        isDragSource: drag.draggingID == item.windowID && drag.targetSection != nil,
-                        onDragStart: { drag = LayoutDragState(draggingID: item.windowID) }
-                    )
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(section)) } action: {
-                        tileFrameMemory.record($0, for: item.windowID)
+                    if let source = sources[item.windowID] {
+                        ItemTile(
+                            item: item,
+                            section: section,
+                            source: source,
+                            fallbackLabel: fallbackLabels[item.windowID],
+                            isPending: coordinator.pendingDropIDs.contains(item.windowID),
+                            isObscured: coordinator.obscuredIDs.contains(item.windowID),
+                            isDragSource: drag.draggingID == item.windowID && drag.targetSection != nil,
+                            onDragStart: { drag = LayoutDragState(draggingID: item.windowID) }
+                        )
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(section)) } action: {
+                            tileFrameMemory.record($0, for: item.windowID)
+                        }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, Self.contentInset)
@@ -492,8 +504,7 @@ private struct ItemTile: View {
 
     let item: BarItem
     let section: BarSection
-    let captured: CapturedIcon?
-    let previewsEnabled: Bool
+    let source: ItemGlyph.Source
     let fallbackLabel: String?
     let isPending: Bool
     let isObscured: Bool
@@ -503,10 +514,19 @@ private struct ItemTile: View {
     @State private var isHovering = false
 
     private var name: String { item.displayName }
+    private var captured: CapturedIcon? {
+        if case .capture(let icon) = source { return icon }
+        return nil
+    }
 
     private var width: CGFloat {
         let own = max(item.frame.width, 16)
         if let captured { return max(own, captured.size.width) + 8 }
+        if case .name(let name) = source {
+            let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            let textWidth = ceil((name as NSString).size(withAttributes: [.font: font]).width)
+            return max(own, min(180, textWidth + 20))
+        }
         return max(own, FallbackLabelMetrics.tileWidth(for: item, label: fallbackLabel)) + 8
     }
 
@@ -551,25 +571,12 @@ private struct ItemTile: View {
 
     private var face: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-        return ZStack {
-            if let captured {
-                ItemGlyph(item: item, image: captured.image, template: captured.templateImage,
-                          appIcon: nil, imageSize: captured.size)
-            } else {
-                let useMark = previewsEnabled && isObscured
-                ItemGlyph(
-                    item: item, image: nil,
-                    appIcon: useMark ? nil : AppIconCache.shared.icon(for: item.bundleID),
-                    monogram: useMark && item.bundleID != nil ? ItemFallbackAppearance.monogram(for: name) : nil,
-                    label: fallbackLabel
-                )
-            }
-        }
-        .frame(width: width, height: Self.height)
-        .background(background, in: shape)
-        .animation(.easeOut(duration: 0.15), value: captured != nil)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        return ItemGlyph(source: source, itemWidth: item.frame.width, label: fallbackLabel)
+            .frame(width: width, height: Self.height)
+            .background(background, in: shape)
+            .animation(.easeOut(duration: 0.15), value: captured != nil)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
     }
 
     private var background: Color {

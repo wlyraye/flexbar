@@ -257,20 +257,19 @@ struct UnsupportedOSNotice: View {
 // MARK: - Item Appearance & Glyphs
 
 extension BarItem {
-    /// Tooltip / accessibility name: AX description for system modules (e.g. "Wi-Fi"), localized app name otherwise.
+    @MainActor var runningOwner: NSRunningApplication? {
+        guard let pid, let app = NSRunningApplication(processIdentifier: pid),
+              bundleID == nil || app.bundleIdentifier == bundleID else { return nil }
+        return app
+    }
+
+    @MainActor var resolvedName: String? {
+        let owner = runningOwner?.localizedName ?? bundleID.flatMap { AppIconCache.shared.displayName(for: $0) }
+        return ItemFallbackAppearance.name(for: self, applicationName: owner)
+    }
+
     @MainActor var displayName: String {
-        let systemOwners: Set<String> = ["com.apple.controlcenter", "com.apple.systemuiserver"]
-        let description = axDescription.flatMap { $0.isEmpty ? nil : $0 }
-        if let bundleID, systemOwners.contains(bundleID) {
-            return description ?? windowTitle
-        }
-        if let pid, let appName = NSRunningApplication(processIdentifier: pid)?.localizedName {
-            return appName
-        }
-        if let bundleID, let name = AppIconCache.shared.displayName(for: bundleID) {
-            return name
-        }
-        return description ?? (windowTitle.isEmpty ? String(localized: "Menu Bar Item") : windowTitle)
+        resolvedName ?? String(localized: "Menu Bar Item")
     }
 
     /// VoiceOver label: app name followed by the item's own description when distinct.
@@ -292,9 +291,13 @@ final class AppIconCache {
     private var icons: [String: NSImage] = [:]
     private var names: [String: String] = [:]
 
-    func icon(for bundleID: String?) -> NSImage? {
-        guard let bundleID else { return nil }
+    func icon(for item: BarItem) -> NSImage? {
+        guard let bundleID = item.bundleID else { return item.runningOwner?.icon }
         if let cached = icons[bundleID] { return cached }
+        if let icon = item.runningOwner?.icon {
+            icons[bundleID] = icon
+            return icon
+        }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         icons[bundleID] = icon
@@ -305,6 +308,7 @@ final class AppIconCache {
         if let cached = names[bundleID] { return cached }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
         let name = FileManager.default.displayName(atPath: url.path)
+            .replacingOccurrences(of: #"\.app$"#, with: "", options: .regularExpression)
         names[bundleID] = name
         return name
     }
@@ -315,36 +319,50 @@ final class AppIconCache {
     }
 }
 
-/// Renders a menu bar item's glyph: monochrome template mask -> colored capture -> system SF Symbol / app icon
-/// (with optional disambiguating label) -> placeholder dashed symbol.
+/// A Layout tile always has a real capture, a known system module, an app icon or an identifiable name.
 struct ItemGlyph: View {
-    let item: BarItem
-    let image: CGImage?
-    var template: CGImage?
-    let appIcon: NSImage?
-    var monogram: String?
-    var appIconSize: CGFloat = 20
-    var imageSize: CGSize?
-    var label: String?
+    enum Source {
+        case capture(CapturedIcon)
+        case system(String)
+        case application(NSImage)
+        case name(String)
 
-    private var size: CGSize { imageSize ?? item.frame.size }
-    private var symbol: String? { ItemFallbackAppearance.symbol(for: item) }
+        @MainActor init?(item: BarItem, captured: CapturedIcon?) {
+            if let captured {
+                self = .capture(captured)
+            } else if let symbol = ItemFallbackAppearance.symbol(for: item) {
+                self = .system(symbol)
+            } else if let icon = AppIconCache.shared.icon(for: item) {
+                self = .application(icon)
+            } else if let name = item.resolvedName {
+                self = .name(name)
+            } else {
+                return nil
+            }
+        }
+    }
+
+    let source: Source
+    let itemWidth: CGFloat
+    let label: String?
 
     var body: some View {
-        if let template {
-            Image(decorative: template, scale: 1)
-                .renderingMode(.template)
+        switch source {
+        case .capture(let icon):
+            Image(decorative: icon.templateImage ?? icon.image, scale: 1)
+                .renderingMode(icon.templateImage == nil ? .original : .template)
                 .resizable()
                 .interpolation(.high)
                 .foregroundStyle(.primary)
-                .frame(width: size.width, height: size.height)
-        } else if let image {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: size.width, height: size.height)
-        } else if symbol != nil || monogram != nil || appIcon != nil {
-            if let label, size.width >= ItemFallbackAppearance.minLabelWidth {
+                .frame(width: icon.size.width, height: icon.size.height)
+        case .name(let name):
+            Text(verbatim: name)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 6)
+        case .system, .application:
+            if let label, itemWidth >= ItemFallbackAppearance.minLabelWidth {
                 HStack(spacing: 3) {
                     fallbackIcon(size: 15)
                     Text(label)
@@ -365,34 +383,26 @@ struct ItemGlyph: View {
                 }
                 .padding(.horizontal, 2)
             } else {
-                fallbackIcon(size: appIconSize)
+                fallbackIcon(size: 20)
             }
-        } else {
-            Image(systemName: "questionmark.square.dashed")
-                .font(.system(size: 15))
-                .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder
     private func fallbackIcon(size: CGFloat) -> some View {
-        if let symbol {
+        switch source {
+        case .system(let symbol):
             Image(systemName: symbol)
                 .font(.system(size: size * 0.8, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: size, height: size)
-        } else if let monogram {
-            Text(verbatim: monogram)
-                .font(.system(size: size * 0.65, weight: .semibold, design: .rounded))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .foregroundStyle(.primary)
-                .frame(width: size, height: size)
-        } else if let appIcon {
+        case .application(let appIcon):
             Image(nsImage: appIcon)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: size, height: size)
+        case .name, .capture:
+            EmptyView()
         }
     }
 }
