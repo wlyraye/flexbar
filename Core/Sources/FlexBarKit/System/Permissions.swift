@@ -124,9 +124,11 @@ public final class PermissionCenter {
         self.screenRecordingGranted = CGPreflightScreenCaptureAccess()
     }
 
-    public func refresh() {
+    public func refresh(includeScreenRecording: Bool = true) {
         accessibilityGranted = AXIsProcessTrusted()
-        refreshScreenRecording()
+        if includeScreenRecording {
+            refreshScreenRecording()
+        }
     }
 
     public func refreshScreenRecording() {
@@ -161,6 +163,13 @@ public final class PermissionCenter {
 
     public func openSettings(_ pane: PrivacyPane) {
         NSWorkspace.shared.open(pane.settingsURL)
+    }
+
+    /// Opens macOS 26 System Settings → Menu Bar / Control Center ("Allow in the Menu Bar").
+    public func openMenuBarSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     public func beginPolling() {

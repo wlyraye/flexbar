@@ -25,7 +25,8 @@ public enum DragAnchor: Equatable, Sendable {
     case preferItem
 }
 
-/// Temporarily hides the hardware cursor during synthetic drag synthesis even when FlexBar is not the active app.
+/// Temporarily hides the hardware cursor and disconnects physical mouse deltas from moving the WindowServer cursor
+/// during synthetic `⌘`-drag synthesis, so trackpad motion can never drag a lifted menu bar item vertically off the bar.
 public final class CursorHider: Sendable {
     private let restored = Mutex(false)
     private let didHide: Bool
@@ -46,6 +47,7 @@ public final class CursorHider: Sendable {
     public static func begin() -> CursorHider {
         _ = enabledInBackground
         let err = CGDisplayHideCursor(CGMainDisplayID())
+        _ = CGAssociateMouseAndMouseCursorPosition(0)
         return CursorHider(didHide: err == .success)
     }
 
@@ -56,6 +58,7 @@ public final class CursorHider: Sendable {
         }
         guard shouldRestore else { return }
         if let point { CGWarpMouseCursorPosition(point) }
+        _ = CGAssociateMouseAndMouseCursorPosition(1)
         if didHide { CGDisplayShowCursor(CGMainDisplayID()) }
     }
 
@@ -317,6 +320,14 @@ public final class DragSynthesizer {
                 item: itemWin, icon: iconWin, anchor: effectiveAnchor, displayBounds: displayBounds
             )
             let plannedUp = Self.dropPoint(for: destination, targetFrame: targetWin.frame)
+            let barHeight = max(iconWin.frame.height, targetWin.frame.height)
+            // Mouse-down must be visibly on screen; mouse-up may target negative-X pushed-out Hidden / Always Hidden
+            // neighbors along the horizontal menu bar rail, but must never leave the menu bar's vertical Y strip
+            // (releasing below the menu bar triggers macOS 26 ControlCenter's "remove item & block app" gesture).
+            guard Self.isWithinMenuBar(downPoint, displayBounds: displayBounds, menuBarHeight: barHeight),
+                  Self.isWithinMenuBarRail(plannedUp, displayBounds: displayBounds, menuBarHeight: barHeight) else {
+                throw DragError.didNotMove
+            }
             let waitStill = DragReleaseTracker.mayTargetSlide(
                 itemFrame: itemWin.frame, anchorFrame: anchorFrame,
                 targetFrame: targetWin.frame, destination: destination
@@ -335,6 +346,8 @@ public final class DragSynthesizer {
                     mouseDown: downPoint,
                     liftNudge: nudgePoint,
                     plannedMouseUp: plannedUp,
+                    displayBounds: displayBounds,
+                    menuBarHeight: barHeight,
                     tracker: tracker,
                     watched: watched
                 )
@@ -384,6 +397,25 @@ public final class DragSynthesizer {
         case .leftOf: CGPoint(x: targetFrame.minX + 1, y: targetFrame.midY)
         case .rightOf: CGPoint(x: targetFrame.maxX - 1, y: targetFrame.midY)
         }
+    }
+
+    public nonisolated static func isWithinMenuBar(_ point: CGPoint, displayBounds: CGRect,
+                                                   menuBarHeight: CGFloat = 44) -> Bool {
+        let height = max(22, min(menuBarHeight > 0 ? menuBarHeight : 44, 60))
+        return point.x >= displayBounds.minX + 1
+            && point.x <= displayBounds.maxX - 1
+            && point.y >= displayBounds.minY + 1
+            && point.y <= displayBounds.minY + height
+    }
+
+    public nonisolated static func isWithinMenuBarRail(_ point: CGPoint, displayBounds: CGRect,
+                                                       menuBarHeight: CGFloat = 44) -> Bool {
+        let height = max(22, min(menuBarHeight > 0 ? menuBarHeight : 44, 60))
+        return point.x.isFinite
+            && point.x >= displayBounds.minX - 20_000
+            && point.x <= displayBounds.maxX - 1
+            && point.y >= displayBounds.minY + 1
+            && point.y <= displayBounds.minY + height
     }
 
     public nonisolated static func mouseDownTarget(item: RawBarWindow, icon: RawBarWindow, anchor: DragAnchor,
@@ -482,11 +514,12 @@ public final class DragSynthesizer {
         Dictionary(WindowListParser.windows(withIDs: ids).map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// Succeeds only if a complete down/up pair was posted.
+    /// Succeeds only if a complete down/up pair was posted strictly within the menu bar strip.
     private nonisolated static func postDragOnBackground(initialActivity: PointerActivity,
                                                          abortOnMove: Bool,
                                                          windowID: CGWindowID, mouseDown down: CGPoint,
                                                          liftNudge: CGPoint?, plannedMouseUp: CGPoint,
+                                                         displayBounds: CGRect, menuBarHeight: CGFloat,
                                                          tracker: DragReleaseTracker,
                                                          watched: Set<CGWindowID>) -> Result<Void, DragError> {
         DragEventGate.whilePosting {
@@ -532,7 +565,9 @@ public final class DragSynthesizer {
                 usleep(pollIntervalMicros)
                 let frames = windowFrames(watched)
                 let ready = tracker.observe(frames)
-                if tracker.isLifted, let dynamicUp = tracker.dropPoint(in: frames) {
+                if tracker.isLifted,
+                   let dynamicUp = tracker.dropPoint(in: frames),
+                   Self.isWithinMenuBarRail(dynamicUp, displayBounds: displayBounds, menuBarHeight: menuBarHeight) {
                     upPoint = dynamicUp
                 }
                 if ready || HIDMouseState.activity.aborted(since: initialActivity, abortOnMove: abortOnMove) { break }

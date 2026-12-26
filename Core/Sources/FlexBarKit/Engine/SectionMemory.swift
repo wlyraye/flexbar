@@ -10,7 +10,7 @@ public enum SectionPartitioner {
               let icon = byID[controls.icon] else { return [:] }
 
         let sorted = items
-            .filter { !controls.all.contains($0.windowID) }
+            .filter { !controls.all.contains($0.windowID) && !$0.isFlexBarOwnItem }
             .sorted { ($0.frame.minX, $0.windowID) < ($1.frame.minX, $1.windowID) }
 
         var layout: BarLayout = [.alwaysHidden: [], .hidden: [], .visible: []]
@@ -42,6 +42,7 @@ public enum SectionPartitioner {
         return items
             .filter {
                 !controls.all.contains($0.windowID)
+                    && !$0.isFlexBarOwnItem
                     && $0.isMovable
                     && $0.isOnScreen
                     && $0.bundleID != nil

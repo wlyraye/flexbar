@@ -49,12 +49,48 @@ final class StatusBarHost: NSObject {
 
     var hasOverflowSeparator: Bool { overflowSeparator != nil }
 
+    private static let hostWindowIDSelector = NSSelectorFromString("hostWindowID")
+
+    private static func hostWindowID(of statusItem: NSStatusItem?) -> CGWindowID? {
+        guard let statusItem else { return nil }
+        if statusItem.responds(to: hostWindowIDSelector),
+           let imp = statusItem.method(for: hostWindowIDSelector) {
+            typealias HostIDFn = @convention(c) (AnyObject, Selector) -> UInt32
+            let hostID = unsafeBitCast(imp, to: HostIDFn.self)(statusItem, hostWindowIDSelector)
+            if hostID > 0 { return hostID }
+        }
+        if let winNum = statusItem.button?.window?.windowNumber,
+           winNum > 0, winNum <= Int(UInt32.max) {
+            return CGWindowID(winNum)
+        }
+        return nil
+    }
+
+    /// Reports all `CGWindowID`s owned by FlexBar's active `NSStatusItem`s (including `NSSceneStatusItem.hostWindowID`).
+    var ownHostWindowIDs: Set<CGWindowID> {
+        var ids: Set<CGWindowID> = []
+        for statusItem in [iconItem, hiddenSeparator?.item, alwaysHiddenSeparator?.item, overflowSeparator?.item].compactMap({ $0 }) {
+            if let hostID = Self.hostWindowID(of: statusItem) {
+                ids.insert(hostID)
+            }
+            if let winNum = statusItem.button?.window?.windowNumber,
+               winNum > 0, winNum <= Int(UInt32.max) {
+                ids.insert(CGWindowID(winNum))
+            }
+        }
+        return ids
+    }
+
     var controlFrames: BarControlFrames {
         BarControlFrames(
             icon: iconItem?.button?.window.map { Coordinates.cgRect(fromAppKit: $0.frame) },
             hidden: hiddenSeparator?.cgFrame,
             alwaysHidden: alwaysHiddenSeparator?.cgFrame,
-            overflow: overflowSeparator?.cgFrame
+            overflow: overflowSeparator?.cgFrame,
+            iconID: Self.hostWindowID(of: iconItem),
+            hiddenID: Self.hostWindowID(of: hiddenSeparator?.item),
+            alwaysHiddenID: Self.hostWindowID(of: alwaysHiddenSeparator?.item),
+            overflowID: Self.hostWindowID(of: overflowSeparator?.item)
         )
     }
 
@@ -446,9 +482,18 @@ final class StatusBarHost: NSObject {
     @objc private func handleQuit() { NSApp.terminate(nil) }
 }
 
+/// Layer-only empty view used for separator replicants on full-screen Spaces and secondary displays.
+/// Returning a non-`NSStatusItemReplicantView` view keeps the replicant's `pushOutLength` geometry intact while
+/// skipping AppKit's full-width Retina bitmap + shadow rasterization (`_redrawReplicantSnapshot:sourceView:`),
+/// which otherwise leaks ~2.2 MB per full-screen transition due to a macOS 26.2 `NSSceneStatusItem` retention bug.
+private final class EmptySeparatorReplicantView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {}
+}
+
 /// Manages a macOS 26 H / AH separator status item.
 @MainActor
-private final class SeparatorItem {
+private final class SeparatorItem: NSObject {
     enum Mode: Equatable {
         /// Dynamic screen-spanning width: pushes everything to the left off screen.
         case pushOut
@@ -506,9 +551,16 @@ private final class SeparatorItem {
     private var reapplyTimes: [ContinuousClock.Instant] = []
     private var gaveUpNarrowing = false
 
+    private static let setDelegateSelector = NSSelectorFromString("setDelegate:")
+    private static let removeAllReplicantsSelector = NSSelectorFromString("_removeAllReplicants")
+
     init(autosaveName: String, label: String, initialLength: CGFloat, pushOutLength: CGFloat) {
         self.pushOutLength = pushOutLength
         item = NSStatusBar.system.statusItem(withLength: initialLength)
+        super.init()
+        if item.responds(to: Self.setDelegateSelector) {
+            _ = item.perform(Self.setDelegateSelector, with: self)
+        }
         item.autosaveName = autosaveName
         item.isVisible = true
         if let button = item.button {
@@ -524,10 +576,21 @@ private final class SeparatorItem {
         }
     }
 
+    @objc(createReplicantViewOfStatusItem:)
+    func createReplicantView(of statusItem: NSStatusItem) -> NSView? {
+        EmptySeparatorReplicantView(frame: .zero)
+    }
+
     func remove() {
         if let resizeObserver {
             NotificationCenter.default.removeObserver(resizeObserver)
             self.resizeObserver = nil
+        }
+        if item.responds(to: Self.setDelegateSelector) {
+            _ = item.perform(Self.setDelegateSelector, with: nil)
+        }
+        if item.responds(to: Self.removeAllReplicantsSelector) {
+            _ = item.perform(Self.removeAllReplicantsSelector)
         }
         NSStatusBar.system.removeStatusItem(item)
     }

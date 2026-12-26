@@ -4,8 +4,22 @@ import SwiftUI
 
 @main
 enum FlexBarMain {
+    static let openSettingsNotification = Notification.Name("com.aououou.FlexBar.openSettings")
+
     static func main() {
         MainActor.assumeIsolated {
+            if let bundleID = Bundle.main.bundleIdentifier {
+                let currentPID = ProcessInfo.processInfo.processIdentifier
+                let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .filter { !$0.isTerminated && $0.processIdentifier != currentPID }
+                if let existing = others.first {
+                    DistributedNotificationCenter.default().postNotificationName(
+                        openSettingsNotification, object: bundleID, userInfo: nil, deliverImmediately: true
+                    )
+                    existing.activate()
+                    return
+                }
+            }
             let app = NSApplication.shared
             let delegate = AppDelegate()
             app.delegate = delegate
@@ -20,10 +34,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let coordinator = BarCoordinator()
     private var settingsController: SettingsWindowController?
     private var onboardingController: OnboardingWindowController?
+    private var reopenObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         Log.app.notice("FlexBar \(version, privacy: .public) launched")
+
+        reopenObserver = DistributedNotificationCenter.default().addObserver(
+            forName: FlexBarMain.openSettingsNotification,
+            object: Bundle.main.bundleIdentifier,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleReopenRequest() }
+        }
 
         coordinator.onOpenSettings = { [weak self] tab in
             self?.openSettings(tab: tab)
@@ -56,6 +79,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !coordinator.preferences.hasCompletedOnboarding {
                 openOnboarding()
             }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        handleReopenRequest()
+        return true
+    }
+
+    private func handleReopenRequest() {
+        if !coordinator.preferences.hasCompletedOnboarding && coordinator.isSupportedOS {
+            openOnboarding()
+        } else {
+            openSettings()
         }
     }
 

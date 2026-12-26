@@ -310,7 +310,7 @@ import Testing
         #expect(!tile.isOnScreen)
     }
 
-    @Test func unavailableGlyphKeepsActualOwnerOrModuleName() {
+    @Test func unavailableGlyphKeepsActualOwnerOrModuleNameAndRejectsRawBundleIDs() {
         let drive = BarItem(windowID: 1, frame: .zero, isOnScreen: false,
                             bundleID: "com.google.drivefs", axDescription: "Syncing")
         #expect(ItemFallbackAppearance.name(for: drive, applicationName: "Google Drive") == "Google Drive")
@@ -319,6 +319,14 @@ import Testing
         let title = BarItem(windowID: 3, frame: .zero, axDescription: " ", axTitle: "日历")
         #expect(ItemFallbackAppearance.name(for: title, applicationName: nil) == "日历")
         #expect(ItemFallbackAppearance.name(for: BarItem(windowID: 4, frame: .zero), applicationName: nil) == nil)
+
+        // Internal window tokens ("Item-0", "BentoBox-0") and raw reverse-DNS bundle IDs must never render as tile text.
+        let domainTitle = BarItem(windowID: 5, frame: .zero, windowTitle: "io.github.clash-verge-rev.clash-verge-rev")
+        #expect(ItemFallbackAppearance.looksLikeBundleIdentifier(domainTitle.windowTitle))
+        #expect(ItemFallbackAppearance.name(for: domainTitle, applicationName: nil) == nil)
+        let internalSlot = BarItem(windowID: 6, frame: .zero, windowTitle: "Item-0", bundleID: "com.aououou.FlexBar")
+        #expect(internalSlot.isFlexBarOwnItem)
+        #expect(ItemFallbackAppearance.name(for: internalSlot, applicationName: nil) == nil)
     }
 
     @Test func dragSlotsAccountForUnidentifiedWindowsUntilTheirPreviewArrives() {

@@ -257,14 +257,25 @@ struct UnsupportedOSNotice: View {
 // MARK: - Item Appearance & Glyphs
 
 extension BarItem {
+    /// Resolved or window-title-inferred bundle identifier (some frameworks put their bundle ID in `kCGWindowName`).
+    var effectiveBundleID: String? {
+        if let bundleID { return bundleID }
+        return ItemFallbackAppearance.looksLikeBundleIdentifier(windowTitle) ? windowTitle : nil
+    }
+
     @MainActor var runningOwner: NSRunningApplication? {
-        guard let pid, let app = NSRunningApplication(processIdentifier: pid),
-              bundleID == nil || app.bundleIdentifier == bundleID else { return nil }
-        return app
+        if let pid, let app = NSRunningApplication(processIdentifier: pid),
+           bundleID == nil || app.bundleIdentifier == bundleID {
+            return app
+        }
+        if let inferred = effectiveBundleID {
+            return NSRunningApplication.runningApplications(withBundleIdentifier: inferred).first
+        }
+        return nil
     }
 
     @MainActor var resolvedName: String? {
-        let owner = runningOwner?.localizedName ?? bundleID.flatMap { AppIconCache.shared.displayName(for: $0) }
+        let owner = runningOwner?.localizedName ?? effectiveBundleID.flatMap { AppIconCache.shared.displayName(for: $0) }
         return ItemFallbackAppearance.name(for: self, applicationName: owner)
     }
 
@@ -294,7 +305,7 @@ final class AppIconCache {
     private var nameWidths: [String: CGFloat] = [:]
 
     func icon(for item: BarItem) -> NSImage? {
-        guard let bundleID = item.bundleID else { return item.runningOwner?.icon }
+        guard let bundleID = item.effectiveBundleID else { return item.runningOwner?.icon }
         if let cached = icons[bundleID] { return cached }
         if let icon = item.runningOwner?.icon {
             icons[bundleID] = icon

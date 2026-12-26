@@ -27,13 +27,30 @@ public enum ExpansionState: Int, Comparable, Hashable, Sendable {
     }
 }
 
-/// Stable autosave names for FlexBar's status items.
+/// Stable autosave names and bundle identity for FlexBar's status items.
 public enum BarControlNames {
+    public static let appBundleID = "com.aououou.FlexBar"
     public static let icon = "FlexBarIcon"
     public static let hiddenSeparator = "FlexBarHiddenSeparator"
     public static let alwaysHiddenSeparator = "FlexBarAlwaysHiddenSeparator"
     /// Ephemeral Layout-editor overflow cutoff separator (exists only while editing a partially overflowing bar).
     public static let overflowSeparator = "FlexBarOverflowSeparator"
+
+    public static let allTitles: Set<String> = [
+        icon,
+        hiddenSeparator,
+        alwaysHiddenSeparator,
+        overflowSeparator,
+    ]
+
+    public static func isOwnWindowTitle(_ title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return allTitles.contains(trimmed)
+            || trimmed == appBundleID
+            || trimmed.hasPrefix("\(appBundleID)-")
+            || trimmed.hasPrefix("FlexBar")
+    }
 }
 
 /// Window IDs of FlexBar's status items in the active menu bar.
@@ -58,18 +75,28 @@ public struct BarControlIDs: Hashable, Sendable {
     }
 }
 
-/// Real window frames (CG global coordinates) of FlexBar's status items.
+/// Real window frames (CG global coordinates) and optional exact host window IDs of FlexBar's status items.
 public struct BarControlFrames: Hashable, Sendable {
     public var icon: CGRect?
     public var hidden: CGRect?
     public var alwaysHidden: CGRect?
     public var overflow: CGRect?
+    public var iconID: CGWindowID?
+    public var hiddenID: CGWindowID?
+    public var alwaysHiddenID: CGWindowID?
+    public var overflowID: CGWindowID?
 
-    public init(icon: CGRect? = nil, hidden: CGRect? = nil, alwaysHidden: CGRect? = nil, overflow: CGRect? = nil) {
+    public init(icon: CGRect? = nil, hidden: CGRect? = nil, alwaysHidden: CGRect? = nil, overflow: CGRect? = nil,
+                iconID: CGWindowID? = nil, hiddenID: CGWindowID? = nil, alwaysHiddenID: CGWindowID? = nil,
+                overflowID: CGWindowID? = nil) {
         self.icon = icon
         self.hidden = hidden
         self.alwaysHidden = alwaysHidden
         self.overflow = overflow
+        self.iconID = iconID
+        self.hiddenID = hiddenID
+        self.alwaysHiddenID = alwaysHiddenID
+        self.overflowID = overflowID
     }
 }
 
@@ -112,6 +139,11 @@ public struct BarItem: Identifiable, Hashable, Sendable {
     public var isMovable: Bool
 
     public var id: CGWindowID { windowID }
+
+    /// `true` when this window belongs to FlexBar itself (icon, separator, or replicant) and must never appear as a user tile.
+    public var isFlexBarOwnItem: Bool {
+        bundleID == BarControlNames.appBundleID || BarControlNames.isOwnWindowTitle(windowTitle)
+    }
 
     /// Stable cross-launch identity when ownership and AX key are resolved.
     public var identity: ItemIdentity? {

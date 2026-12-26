@@ -374,6 +374,17 @@ import Testing
         #expect(store.memory.hiddenOrder == [wechat])
         let persistedOrder = try BarStore.decodeOrder(defaults.data(forKey: BarStore.hiddenOrderKey)!)
         #expect(persistedOrder == [wechat])
+
+        // BarStore also purges any self-bundle (com.aououou.FlexBar) entries polluted from multi-instance runs.
+        let selfIcon = ItemIdentity(bundleID: BarControlNames.appBundleID, key: "desc:FlexBar")
+        defaults.set(try BarStore.encodeSections([wechat: .hidden, selfIcon: .hidden]), forKey: BarStore.sectionsKey)
+        defaults.set(try BarStore.encodeOrder([selfIcon, wechat]), forKey: BarStore.hiddenOrderKey)
+        defaults.set(try BarStore.encodeIdentities([selfIcon, wechat]), forKey: BarStore.knownKey)
+
+        let cleanedStore = BarStore(defaults: defaults)
+        #expect(cleanedStore.memory.sections.keys.contains(selfIcon) == false)
+        #expect(cleanedStore.memory.hiddenOrder == [wechat])
+        #expect(cleanedStore.known == [wechat])
     }
 
     @Test func wedgedBetweenHiddenAndIconIgnoresOffscreenAndUnownedGhosts() {

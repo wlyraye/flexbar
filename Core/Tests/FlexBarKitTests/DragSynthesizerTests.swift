@@ -23,6 +23,29 @@ import Testing
         #expect(fallbackPick.nudge == nil)
     }
 
+    @Test func menuBarBoundsGuardRejectsBelowBarDropsWhileAllowingNegativeXRailTargets() {
+        // Mouse-down must be visibly on screen inside the menu bar.
+        #expect(DragSynthesizer.isWithinMenuBar(CGPoint(x: 950, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBar(CGPoint(x: -590, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBar(CGPoint(x: 0, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBar(CGPoint(x: 1728, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBar(CGPoint(x: 950, y: 120), displayBounds: display, menuBarHeight: 33))
+
+        // Mouse-up along the menu bar rail allows negative-X pushed-out Hidden / Always Hidden targets,
+        // while strictly rejecting below-menu-bar vertical points that trigger macOS 26 ControlCenter removal.
+        #expect(DragSynthesizer.isWithinMenuBarRail(CGPoint(x: -590, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(DragSynthesizer.isWithinMenuBarRail(CGPoint(x: 950, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBarRail(CGPoint(x: 1728, y: 16), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBarRail(CGPoint(x: 950, y: 120), displayBounds: display, menuBarHeight: 33))
+        #expect(!DragSynthesizer.isWithinMenuBarRail(CGPoint(x: -590, y: 120), displayBounds: display, menuBarHeight: 33))
+
+        // Secondary display with negative Y/X origin is valid inside its own menu bar strip.
+        let leftDisplay = CGRect(x: -1920, y: -120, width: 1920, height: 1080)
+        #expect(DragSynthesizer.isWithinMenuBar(CGPoint(x: -400, y: -104), displayBounds: leftDisplay, menuBarHeight: 32))
+        #expect(DragSynthesizer.isWithinMenuBarRail(CGPoint(x: -2500, y: -104), displayBounds: leftDisplay, menuBarHeight: 32))
+        #expect(!DragSynthesizer.isWithinMenuBarRail(CGPoint(x: -400, y: -40), displayBounds: leftDisplay, menuBarHeight: 32))
+    }
+
     @Test func verifiesOrderSatisfactionWithoutInterveningItems() {
         let frames: [CGWindowID: CGRect] = [
             1: CGRect(x: 100, y: 0, width: 20, height: 30),

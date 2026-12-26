@@ -234,7 +234,7 @@ public enum LayoutPlanner {
         var seenIdentities: Set<ItemIdentity> = []
 
         for section in BarSection.allCases {
-            for item in live[section, default: []] {
+            for item in live[section, default: []] where !item.isFlexBarOwnItem && !controls.all.contains(item.windowID) {
                 let wid = item.windowID
                 seenWindowIDs.insert(wid)
                 if let id = item.identity { seenIdentities.insert(id) }
@@ -272,6 +272,7 @@ public enum LayoutPlanner {
             for section in BarSection.allCases {
                 for prevItem in previous[section, default: []] {
                     guard !controls.all.contains(prevItem.windowID),
+                          !prevItem.isFlexBarOwnItem,
                           !seenWindowIDs.contains(prevItem.windowID) else { continue }
                     if let id = prevItem.identity, seenIdentities.contains(id) { continue }
                     let isAlive: Bool
@@ -432,13 +433,39 @@ public struct TileFrameMemory: Sendable {
 /// Fallback visual appearance when no live capture is available (no Screen Recording, off-screen behind notch,
 /// or not captured yet): SF Symbol for system modules, app icon otherwise, plus a short disambiguating label.
 public enum ItemFallbackAppearance {
-    /// Use the actual owner or status item name. A system host can own several unrelated modules.
+    /// Use the actual owner or status item name. Never render internal window IDs (`Item-0`) or raw reverse-DNS bundle IDs.
     public static func name(for item: BarItem, applicationName: String?) -> String? {
-        let detail = trimmed(item.axDescription) ?? trimmed(item.axTitle) ?? trimmed(item.windowTitle)
+        let safeWindowTitle = trimmed(item.windowTitle).flatMap { isInternalWindowTitle($0) ? nil : $0 }
+        let safeAXDesc = trimmed(item.axDescription).flatMap { looksLikeBundleIdentifier($0) ? nil : $0 }
+        let safeAXTitle = trimmed(item.axTitle).flatMap { looksLikeBundleIdentifier($0) ? nil : $0 }
+        let detail = safeAXDesc ?? safeAXTitle ?? safeWindowTitle
+        let appName = trimmed(applicationName).flatMap { looksLikeBundleIdentifier($0) ? nil : $0 }
         if item.bundleID == "com.apple.controlcenter" || item.bundleID == "com.apple.systemuiserver" {
-            return detail ?? trimmed(applicationName) ?? trimmed(item.bundleID)
+            return detail ?? appName
         }
-        return trimmed(applicationName) ?? detail ?? trimmed(item.bundleID)
+        return appName ?? detail
+    }
+
+    /// Returns `true` when `text` looks like a reverse-DNS bundle identifier (e.g. `com.aououou.FlexBar`).
+    public static func looksLikeBundleIdentifier(_ text: String) -> Bool {
+        guard let s = trimmed(text), !s.contains(where: \.isWhitespace) else { return false }
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts.allSatisfy({ !$0.isEmpty }) else { return false }
+        let tld = parts[0].lowercased()
+        let knownTLDs: Set<String> = ["com", "io", "org", "net", "app", "dev", "me", "co", "cc", "cn", "de", "uk", "jp", "edu", "gov"]
+        guard knownTLDs.contains(tld) else { return false }
+        return s.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "." || scalar == "-" || scalar == "_")
+        }
+    }
+
+    /// Returns `true` for non-user-facing AppKit/ControlCenter `kCGWindowName` tokens (`Item-0`, `BentoBox-0`, bundle IDs).
+    public static func isInternalWindowTitle(_ text: String) -> Bool {
+        guard let s = trimmed(text) else { return true }
+        if BarControlNames.isOwnWindowTitle(s) || looksLikeBundleIdentifier(s) { return true }
+        if s == "BentoBox" || s.hasPrefix("BentoBox-") { return true }
+        if s.hasPrefix("Item-"), s.dropFirst("Item-".count).allSatisfy(\.isNumber) { return true }
+        return false
     }
 
     /// Returns an SF Symbol for a system item by AX identifier (`com.apple.menuextra.<module>`) or bundle ID.

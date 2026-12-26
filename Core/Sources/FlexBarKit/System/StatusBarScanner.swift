@@ -43,17 +43,29 @@ enum ActiveSpaceFilter {
         guard !activeSpaces.isEmpty else { return windows }
 
         let conn = flexBarScannerCGSMainConnectionID()
-        return windows.compactMap { win in
+        let queried: [(window: RawBarWindow, spaces: [UInt64]?)] = windows.map { win in
             let ids = [NSNumber(value: win.windowID)] as CFArray
-            guard let spaces = flexBarScannerCGSCopySpacesForWindows(conn, allSpacesMask, ids) as? [NSNumber],
-                  !spaces.isEmpty else {
-                // Fail open if WindowServer reports no Space list; geometric deduplication still protects the scan.
-                return win
+            guard let raw = flexBarScannerCGSCopySpacesForWindows(conn, allSpacesMask, ids) as? [NSNumber] else {
+                return (win, nil)
             }
-            guard spaces.contains(where: { activeSpaces.contains($0.uint64Value) }) else {
+            return (win, raw.map(\.uint64Value))
+        }
+
+        // Fail open only if WindowServer fails to report spaces for every window (e.g. synthetic unit-test IDs).
+        // On macOS 26.2, real active-Space status items (including pushed-out negative-X Hidden/AlwaysHidden items)
+        // report `spaces = [activeSpaceID]`, whereas detached inactive full-screen Replicants report `spaces = []`.
+        let spaceReportingOperational = queried.contains { entry in
+            guard let spaces = entry.spaces else { return false }
+            return !spaces.isEmpty
+        }
+        guard spaceReportingOperational else { return windows }
+
+        return queried.compactMap { entry in
+            guard let spaces = entry.spaces else { return entry.window }
+            guard spaces.contains(where: { activeSpaces.contains($0) }) else {
                 return nil
             }
-            var verified = win
+            var verified = entry.window
             verified.isVerifiedOnActiveSpace = true
             return verified
         }
@@ -149,42 +161,45 @@ public enum WindowListParser {
     /// Locates FlexBar's three status item window IDs directly from raw status windows.
     public static func locateControls(in windows: [RawBarWindow], frames: BarControlFrames) -> BarControlIDs? {
         var used: Set<CGWindowID> = []
-        guard let icon = findControl(in: windows, frame: frames.icon, title: BarControlNames.icon, excluding: used) else {
+        guard let icon = findControl(in: windows, id: frames.iconID, frame: frames.icon,
+                                     title: BarControlNames.icon, excluding: used) else {
             return nil
         }
         used.insert(icon)
-        guard let hidden = findControl(in: windows, frame: frames.hidden, title: BarControlNames.hiddenSeparator,
-                                       excluding: used) else {
+        guard let hidden = findControl(in: windows, id: frames.hiddenID, frame: frames.hidden,
+                                       title: BarControlNames.hiddenSeparator, excluding: used) else {
             return nil
         }
         used.insert(hidden)
-        guard let ah = findControl(in: windows, frame: frames.alwaysHidden,
+        guard let ah = findControl(in: windows, id: frames.alwaysHiddenID, frame: frames.alwaysHidden,
                                    title: BarControlNames.alwaysHiddenSeparator, excluding: used) else {
             return nil
         }
         used.insert(ah)
-        let overflow: CGWindowID? = frames.overflow.flatMap { frame in
-            findControl(in: windows, frame: frame, title: BarControlNames.overflowSeparator, excluding: used)
-        }
+        let overflow: CGWindowID? = (frames.overflow != nil || frames.overflowID != nil)
+            ? findControl(in: windows, id: frames.overflowID, frame: frames.overflow,
+                          title: BarControlNames.overflowSeparator, excluding: used)
+            : nil
         return BarControlIDs(icon: icon, hiddenSeparator: hidden, alwaysHiddenSeparator: ah, overflowSeparator: overflow)
     }
 
     /// Locates whichever of FlexBar's control windows exist in `windows` (handles notice-only mode and partial setup).
     public static func locateKnownControlIDs(in windows: [RawBarWindow], frames: BarControlFrames) -> Set<CGWindowID> {
         var used: Set<CGWindowID> = []
-        if let icon = findControl(in: windows, frame: frames.icon, title: BarControlNames.icon, excluding: used) {
+        if let icon = findControl(in: windows, id: frames.iconID, frame: frames.icon,
+                                  title: BarControlNames.icon, excluding: used) {
             used.insert(icon)
         }
-        if let hidden = findControl(in: windows, frame: frames.hidden, title: BarControlNames.hiddenSeparator,
-                                    excluding: used) {
+        if let hidden = findControl(in: windows, id: frames.hiddenID, frame: frames.hidden,
+                                    title: BarControlNames.hiddenSeparator, excluding: used) {
             used.insert(hidden)
         }
-        if let ah = findControl(in: windows, frame: frames.alwaysHidden,
+        if let ah = findControl(in: windows, id: frames.alwaysHiddenID, frame: frames.alwaysHidden,
                                 title: BarControlNames.alwaysHiddenSeparator, excluding: used) {
             used.insert(ah)
         }
-        if let overflowFrame = frames.overflow,
-           let overflow = findControl(in: windows, frame: overflowFrame,
+        if frames.overflow != nil || frames.overflowID != nil,
+           let overflow = findControl(in: windows, id: frames.overflowID, frame: frames.overflow,
                                       title: BarControlNames.overflowSeparator, excluding: used) {
             used.insert(overflow)
         }
@@ -198,8 +213,13 @@ public enum WindowListParser {
         BarControlNames.overflowSeparator,
     ]
 
-    private static func findControl(in windows: [RawBarWindow], frame: CGRect?, title: String,
+    private static func findControl(in windows: [RawBarWindow], id expectedID: CGWindowID? = nil,
+                                    frame: CGRect?, title: String,
                                     excluding used: Set<CGWindowID>) -> CGWindowID? {
+        if let expectedID, expectedID > 0, !used.contains(expectedID),
+           windows.contains(where: { $0.windowID == expectedID }) {
+            return expectedID
+        }
         let otherTitles = allControlTitles.subtracting([title])
         if let frame {
             let matches = windows.filter { win in
@@ -235,7 +255,7 @@ public enum WindowListParser {
                                             mainDisplayID: CGDirectDisplayID,
                                             controls: BarControlFrames?) -> DisplayScanResult? {
         guard !displays.isEmpty else { return nil }
-        let located = locateRealIcon(in: all, displays: displays, frame: controls?.icon)
+        let located = locateRealIcon(in: all, displays: displays, id: controls?.iconID, frame: controls?.icon)
         let active = located?.display ?? displays.first { $0.id == mainDisplayID } ?? displays[0]
         let row = rowWindows(all, on: active)
         let iconWindow = located.flatMap { hit in row.first { $0.windowID == hit.window.windowID } }
@@ -409,7 +429,16 @@ public enum WindowListParser {
     }
 
     private static func locateRealIcon(in all: [RawBarWindow], displays: [DisplayGeometry],
+                                       id expectedID: CGWindowID? = nil,
                                        frame: CGRect?) -> (window: RawBarWindow, display: DisplayGeometry)? {
+        if let expectedID, expectedID > 0,
+           let exact = all.first(where: { $0.windowID == expectedID }),
+           let display = displays.first(where: {
+               abs(exact.frame.minY - $0.frame.minY) < 1
+                   && exact.frame.midX >= $0.frame.minX && exact.frame.midX < $0.frame.maxX
+           }) {
+            return (exact, display)
+        }
         let title = BarControlNames.icon
         var candidates = frame.map { target in all.filter { frameMatches($0.frame, target) } } ?? []
         if candidates.isEmpty { candidates = all.filter { $0.title == title } }
@@ -684,11 +713,14 @@ public final class StatusBarScanner {
     }
 
     private func resolveOwnWindowIDs(in windows: [RawBarWindow], frames: BarControlFrames?) -> Set<CGWindowID> {
+        var ids = ownWindowIDs()
         if let frames {
-            let matched = WindowListParser.locateKnownControlIDs(in: windows, frames: frames)
-            if !matched.isEmpty { return matched }
+            ids.formUnion(WindowListParser.locateKnownControlIDs(in: windows, frames: frames))
         }
-        return ownWindowIDs()
+        for win in windows where BarControlNames.isOwnWindowTitle(win.title) {
+            ids.insert(win.windowID)
+        }
+        return ids
     }
 
     private func performSingleScan(forceOwnershipRead: Bool) async -> Bool {

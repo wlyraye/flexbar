@@ -675,6 +675,16 @@
         }
       }
     },
+    "FlexBar’s icon isn’t showing in the menu bar.\nCheck System Settings → Menu Bar → Allow in the Menu Bar and make sure FlexBar is turned on." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FlexBar 图标未显示在菜单栏中。\n请前往「系统设置 → 菜单栏 → 允许在菜单栏中显示」，确认已开启 FlexBar。"
+          }
+        }
+      }
+    },
     "FlexBar’s separator isn’t in the menu bar.\nFlexBar will retry automatically. If this keeps happening, try relaunching FlexBar." : {
       "localizations" : {
         "zh-Hans" : {
@@ -985,6 +995,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开登录项设置"
+          }
+        }
+      }
+    },
+    "Open Menu Bar Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开菜单栏设置"
           }
         }
       }

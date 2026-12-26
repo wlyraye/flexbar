@@ -34,31 +34,48 @@ public final class BarStore {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.known = defaults.data(forKey: Self.knownKey).flatMap { try? Self.decodeIdentities($0) }
+        let decodedKnown = defaults.data(forKey: Self.knownKey).flatMap { try? Self.decodeIdentities($0) }
+        let cleanKnown = decodedKnown?.filter { $0.bundleID != BarControlNames.appBundleID }
+        self.known = cleanKnown
 
-        var sections: [ItemIdentity: BarSection] = [:]
+        var rawSections: [ItemIdentity: BarSection] = [:]
         if let data = defaults.data(forKey: Self.sectionsKey) {
             do {
-                sections = try Self.decodeSections(data)
+                rawSections = try Self.decodeSections(data)
             } catch {
                 Log.memory.error("failed to decode remembered sections: \(error, privacy: .public)")
             }
         }
+        let sections = rawSections.filter { $0.key.bundleID != BarControlNames.appBundleID }
 
-        var order: [ItemIdentity] = []
+        var rawOrder: [ItemIdentity] = []
         if let data = defaults.data(forKey: Self.hiddenOrderKey) {
             do {
-                order = try Self.decodeOrder(data)
+                rawOrder = try Self.decodeOrder(data)
             } catch {
                 Log.memory.error("failed to decode remembered hidden order: \(error, privacy: .public)")
             }
         }
+        let order = rawOrder.filter { $0.bundleID != BarControlNames.appBundleID }
 
         self.memory = SectionMemory(sections: sections, hiddenOrder: order)
-        self.titles = defaults.data(forKey: Self.titlesKey).flatMap { try? Self.decodeTitles($0) } ?? [:]
-        if self.memory.hiddenOrder != SectionMemory.deduplicated(order) {
+        let rawTitles = defaults.data(forKey: Self.titlesKey).flatMap { try? Self.decodeTitles($0) } ?? [:]
+        self.titles = rawTitles.filter { $0.key.bundleID != BarControlNames.appBundleID }
+
+        if let decodedKnown, let cleanKnown, cleanKnown.count != decodedKnown.count {
+            saveKnown(cleanKnown)
+        }
+        if sections.count != rawSections.count {
+            saveSections()
+        }
+        if self.memory.hiddenOrder != SectionMemory.deduplicated(rawOrder) {
             Log.memory.notice("sanitized stale non-hidden entries from remembered hidden order")
             saveHiddenOrder()
+        }
+        if self.titles.count != rawTitles.count {
+            if let encoded = try? Self.encodeTitles(self.titles) {
+                defaults.set(encoded, forKey: Self.titlesKey)
+            }
         }
     }
 

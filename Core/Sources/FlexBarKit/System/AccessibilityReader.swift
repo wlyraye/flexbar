@@ -210,8 +210,12 @@ public enum AccessibilityReader {
     @MainActor
     public static func runningApps() -> [TargetApp] {
         let selfPID = ProcessInfo.processInfo.processIdentifier
+        let selfBundle = Bundle.main.bundleIdentifier ?? BarControlNames.appBundleID
         return NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.processIdentifier != selfPID, let bundleID = app.bundleIdentifier else { return nil }
+            guard app.processIdentifier != selfPID,
+                  let bundleID = app.bundleIdentifier,
+                  bundleID != selfBundle,
+                  bundleID != BarControlNames.appBundleID else { return nil }
             return TargetApp(pid: app.processIdentifier, bundleID: bundleID)
         }
     }

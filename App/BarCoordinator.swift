@@ -73,6 +73,7 @@ final class BarCoordinator {
     @ObservationIgnored private var lastObservedBarSignature: [BarWindowSignature] = []
     @ObservationIgnored private var rescueAttempts = 0
     @ObservationIgnored private var lastRescueTime: ContinuousClock.Instant?
+    @ObservationIgnored private var lastBackgroundScreenRecordingCheck: ContinuousClock.Instant?
 
     /// Tracks window membership, ownership, and left-to-right ordering without reacting to harmless 1-2 pt width ticks.
     private struct BarWindowSignature: Equatable {
@@ -112,6 +113,13 @@ final class BarCoordinator {
         }
         Task { @MainActor in
             await settleAndRefresh()
+            if preferences.hasCompletedOnboarding,
+               permissions.capabilities.canManageItems,
+               !scanner.items.isEmpty,
+               currentControls() == nil {
+                Log.bar.notice("FlexBar controls missing from menu bar on launch; opening Settings for Menu Bar recovery")
+                onOpenSettings?(SettingsTab.layout.rawValue)
+            }
             scheduleArrangementSweep(delay: .milliseconds(500))
         }
     }
@@ -436,7 +444,7 @@ final class BarCoordinator {
                 scheduleArrangementSweep(delay: nextDelay)
             }
         }
-        permissions.refresh()
+        permissions.refresh(includeScreenRecording: false)
         await scanner.refresh()
 
         if let until = spaceChangeCooldownUntil, ContinuousClock.now < until {
@@ -657,6 +665,7 @@ final class BarCoordinator {
     private func wireDependencies() {
         permissions.onScreenRecordingRevoked = { [weak self] in self?.snapshotter.purgeAll() }
         scanner.controlFrames = { [weak self] in self?.host.controlFrames }
+        scanner.ownWindowIDs = { [weak self] in self?.host.ownHostWindowIDs ?? [] }
         scanner.onScanCompleted = { [weak self] changed in
             guard let self, changed, !self.drag.isBusy, self.state.allowsBackgroundArrangement else { return }
             let sig = self.barSignature(from: self.scanner.items)
@@ -736,9 +745,16 @@ final class BarCoordinator {
         watchdogTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.state.presence.isAway else { return }
-                // Settings may be closed when the user revokes access. Preflight never captures screen content.
-                if self.permissions.screenRecordingGranted, !self.isEditorSessionRequested {
-                    self.permissions.refreshScreenRecording()
+                // Only preflight Screen Recording in the background at most once per minute while cached previews exist,
+                // avoiding continuous 2-second TCC IPC + CFPrefsD traffic during idle use.
+                if self.permissions.screenRecordingGranted,
+                   !self.isEditorSessionRequested,
+                   !self.snapshotter.cachedByIdentity.isEmpty {
+                    let now = ContinuousClock.now
+                    if self.lastBackgroundScreenRecordingCheck.map({ now - $0 >= .seconds(60) }) ?? true {
+                        self.lastBackgroundScreenRecordingCheck = now
+                        self.permissions.refreshScreenRecording()
+                    }
                 }
                 self.host.ensureIconVisibleFlag()
                 guard !self.drag.isBusy, !self.isSweepRunning, !self.state.isEditingLayout,
@@ -870,6 +886,10 @@ final class BarCoordinator {
             editorSeparatorMode = .pushOutAll
             applyCurrentExpansion()
         case .overflow(.cutoffLeftOf(let anchorWindowID)):
+            // Expand H and AH to zero width first so Hidden/Always Hidden items move onto the visible menu bar
+            // before locating anchorWindowID; otherwise anchorWindowID is still pushed off-screen at negative X.
+            editorSeparatorMode = .compact
+            applyCurrentExpansion()
             host.installOverflowSeparator()
             await settleAndRefresh()
             // The outgoing session already removed its separator. Never remove a newer session's cutoff.
@@ -882,11 +902,19 @@ final class BarCoordinator {
                 return
             }
 
-            let frames = Dictionary(scanner.items.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a })
+            let byID = Dictionary(scanner.items.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+            let frames = byID.mapValues(\.frame)
             var positioned = DragSynthesizer.isSatisfied(
                 itemID: overflowID, destination: .leftOf(anchorWindowID), frames: frames
             )
-            if !positioned {
+            if !positioned,
+               let anchorWin = byID[anchorWindowID],
+               anchorWin.isOnScreen,
+               DragSynthesizer.isWithinMenuBar(
+                   DragSynthesizer.dropPoint(for: .leftOf(anchorWindowID), targetFrame: anchorWin.frame),
+                   displayBounds: display.frame,
+                   menuBarHeight: max(anchorWin.frame.height, 22)
+               ) {
                 do {
                     try await drag.runTransaction {
                         try await self.drag.move(
@@ -993,6 +1021,7 @@ final class BarCoordinator {
             var fallback: BarLayout = [.alwaysHidden: [], .hidden: [], .visible: []]
             for section in BarSection.allCases {
                 fallback[section] = stableLayout[section, default: []].compactMap { prev in
+                    guard !prev.isFlexBarOwnItem else { return nil }
                     if let liveItem = liveByID[prev.windowID] { return liveItem }
                     let isAlive = prev.pid.map { runningPIDs.contains($0) } ?? aliveUnowned.contains(prev.windowID)
                     guard isAlive else { return nil }
