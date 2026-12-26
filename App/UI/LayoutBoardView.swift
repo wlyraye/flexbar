@@ -28,12 +28,6 @@ struct LayoutBoardView: View {
         return result
     }
 
-    private var showsScreenRecordingHint: Bool {
-        coordinator.permissions.capabilities.canManageItems
-            && !coordinator.permissions.capabilities.canCapturePreviews
-            && !coordinator.preferences.screenRecordingHintDismissed
-    }
-
     var body: some View {
         if !coordinator.isSupportedOS {
             UnsupportedOSPlaceholder()
@@ -63,9 +57,17 @@ struct LayoutBoardView: View {
                         EditorPlaceholder(
                             symbol: "rectangle.split.3x1",
                             title: "Can’t Find FlexBar’s Separator",
-                            message: "FlexBar’s separator isn’t in the menu bar.\nFlexBar will retry automatically. If this keeps happening, try relaunching FlexBar."
+                            message: "FlexBar’s icon isn’t showing in the menu bar.\nCheck System Settings → Menu Bar → Allow in the Menu Bar and make sure FlexBar is turned on."
                         ) {
-                            RetryHint(isRetrying: coordinator.isEditorRetrying)
+                            VStack(spacing: 12) {
+                                Button("Open Menu Bar Settings") {
+                                    coordinator.permissions.openMenuBarSettings()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+
+                                RetryHint(isRetrying: coordinator.isEditorRetrying)
+                            }
                         }
                     case .ready:
                         editorContent
@@ -91,16 +93,6 @@ struct LayoutBoardView: View {
         let orderedItems = BarSection.editorOrder.flatMap { coordinator.displayLayout[$0, default: []] }
         let labels = ItemFallbackAppearance.labels(for: orderedItems)
         return VStack(alignment: .leading, spacing: 18) {
-            Label {
-                Text("Drag icons to rearrange them. The menu bar updates to match.")
-            } icon: {
-                Image(systemName: "hand.draw")
-                    .foregroundStyle(.secondary)
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(.leading, 2)
-
             ForEach(BarSection.editorOrder, id: \.self) { section in
                 let all = coordinator.displayLayout[section, default: []]
                 let items = all.filter { sources[$0.windowID] != nil }
@@ -117,51 +109,10 @@ struct LayoutBoardView: View {
                     }
                 )
             }
-
-            footer(offscreen: coordinator.obscuredIDs.intersection(sources.keys).count)
-                .padding(.top, 2)
         }
         .padding(.horizontal, 20)
         .padding(.top, 10)
         .padding(.bottom, 20)
-    }
-
-    @ViewBuilder
-    private func footer(offscreen: Int) -> some View {
-        VStack(spacing: 8) {
-            if showsScreenRecordingHint {
-                ScreenRecordingNotice(
-                    needsRelaunch: coordinator.permissions.needsRelaunchForScreenRecording,
-                    grant: { coordinator.permissions.requestScreenRecording() },
-                    openSettings: { coordinator.permissions.openSettings(.screenRecording) },
-                    relaunch: {
-                        RelaunchTarget.save(.settings(tab: SettingsTab.layout.rawValue))
-                        AppRelauncher.relaunch()
-                    },
-                    dismiss: { coordinator.preferences.screenRecordingHintDismissed = true }
-                )
-                .transition(.opacity)
-            }
-            if offscreen > 0 {
-                Label {
-                    Text("\(offscreen) icons don’t fit in the menu bar right now, but can still be dragged here.")
-                } icon: {
-                    Image(systemName: "eye.trianglebadge.exclamationmark")
-                }
-                .transition(.opacity)
-            }
-            Label {
-                Text("You can also ⌘-drag icons right in the menu bar. Icons with a lock are fixed by the system.")
-            } icon: {
-                Image(systemName: "lightbulb")
-            }
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .opacity(coordinator.editorErrorMessage == nil ? 1 : 0)
-        .animation(.snappy, value: offscreen)
-        .animation(.snappy, value: showsScreenRecordingHint)
     }
 }
 
@@ -198,14 +149,6 @@ extension BarSection {
         case .visible: .blue
         case .hidden: .indigo
         case .alwaysHidden: .secondary
-        }
-    }
-
-    var editorExplanation: String {
-        switch self {
-        case .visible: String(localized: "Always shown in the menu bar")
-        case .hidden: String(localized: "Shown when you click the FlexBar icon")
-        case .alwaysHidden: String(localized: "Only arranged here; never shown by clicking the FlexBar icon")
         }
     }
 }
@@ -285,10 +228,6 @@ private struct SectionBand: View {
                 .padding(.vertical, 1.5)
                 .background(Color.primary.opacity(0.065), in: .capsule)
                 .contentTransition(.numericText())
-            Spacer(minLength: 8)
-            Text(section.editorExplanation)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(.leading, 3)
         .animation(.snappy, value: items.count)
@@ -779,51 +718,6 @@ private struct PermissionPlaceholder: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .font(.callout.weight(.medium))
-    }
-}
-
-private struct ScreenRecordingNotice: View {
-    let needsRelaunch: Bool
-    let grant: () -> Void
-    let openSettings: () -> Void
-    let relaunch: () -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if needsRelaunch {
-                Label {
-                    Text("Turn on FlexBar in System Settings, then relaunch.")
-                } icon: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                Button("Open System Settings", action: openSettings)
-                    .buttonStyle(.link)
-                    .foregroundStyle(.tint)
-                Button("Relaunch", action: relaunch)
-                    .buttonStyle(.link)
-                    .foregroundStyle(.tint)
-            } else {
-                Button(action: grant) {
-                    Label {
-                        Text("Grant Screen Recording to see real icons")
-                    } icon: {
-                        Image(systemName: "rectangle.dashed.badge.record")
-                    }
-                }
-                .buttonStyle(.link)
-                .accessibilityHint("Opens System Settings")
-            }
-            Button(action: dismiss) {
-                Image(systemName: "xmark.circle.fill")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.secondary)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .help(String(localized: "Don’t show again"))
-            .accessibilityLabel("Don’t show again")
-        }
     }
 }
 

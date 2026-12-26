@@ -8,7 +8,6 @@ struct AboutSettingsView: View {
 
     var body: some View {
         let permissions = coordinator.permissions
-        let allPermissionsGranted = permissions.accessibilityGranted && permissions.screenRecordingGranted
         VStack(spacing: 20) {
             header
                 .padding(.top, 10)
@@ -21,14 +20,12 @@ struct AboutSettingsView: View {
                 SettingsCard(
                     title: "Permissions",
                     symbol: "lock.shield",
-                    symbolTint: .blue,
-                    footer: allPermissionsGranted ? nil : "Hiding and showing icons doesn’t require any permissions."
+                    symbolTint: .blue
                 ) {
                     PermissionRow(
                         symbol: "accessibility",
                         tint: .blue,
                         title: "Accessibility",
-                        subtitle: "Used to arrange icons in Layout and restore their saved sections.",
                         status: permissions.accessibilityGranted ? .granted : .notGranted,
                         grant: { permissions.requestAccessibility() }
                     )
@@ -40,7 +37,6 @@ struct AboutSettingsView: View {
                         symbol: "rectangle.dashed.badge.record",
                         tint: .indigo,
                         title: "Screen Recording (optional)",
-                        subtitle: "Shows the actual menu bar icons in Layout. Without access, Layout uses app icons.",
                         status: permissions.screenRecordingGranted
                             ? .granted
                             : (permissions.needsRelaunchForScreenRecording ? .needsRelaunch : .notGranted),
@@ -112,7 +108,6 @@ private struct PermissionRow: View {
     let symbol: String
     let tint: Color
     let title: LocalizedStringKey
-    let subtitle: LocalizedStringKey
     let status: Status
     let grant: () -> Void
     var openSettings: () -> Void = {}
@@ -122,8 +117,7 @@ private struct PermissionRow: View {
         SettingRow(
             symbol: symbol,
             tint: tint,
-            title: title,
-            subtitle: status == .needsRelaunch ? "Turn on FlexBar in System Settings, then relaunch." : subtitle
+            title: title
         ) {
             switch status {
             case .granted:
